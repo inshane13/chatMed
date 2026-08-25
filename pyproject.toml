@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chatpdf"
+version = "0.1.0"
+description = "Chat with your PDFs: Docling ingestion, hybrid retrieval, and streaming DeepSeek-R1 answers."
+requires-python = ">=3.12"
+readme = { text = "Chat with your PDFs via Docling, Qdrant, and streaming DeepSeek-R1.", content-type = "text/plain" }
+dependencies = [
+    "chainlit>=1.1.0",
+    "qdrant-client>=1.16.0,<1.19",
+    "llama-index-core>=0.11.0",
+    "llama-index-vector-stores-qdrant",
+    "llama-index-node-parser-docling",
+    "llama-index-embeddings-ollama",
+    "llama-index-postprocessor-flashrank-rerank",
+    "docling>=1.6.0",
+    "openinference-instrumentation-llama-index>=3.0.0",
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-grpc",
+    "arize-phoenix",
+    "flashrank",
+    "pydantic>=2.0.0",
+    "python-dotenv",
+    "fastembed>=0.3,<1",
+    "structlog>=24.1.0",
+    "prometheus-client>=0.20.0",
+    "pybreaker>=1.0.0",
+    "httpx>=0.27.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0.0", "ruff>=0.6"]
+# Browser smoke harness (`uv sync --group smoke && uv run playwright install chromium`)
+smoke = ["playwright>=1.40"]
+
+[project.optional-dependencies]
+# NER-based PHI redaction backend (falls back to built-in regex without it)
+phi = ["presidio-analyzer>=2.2"]
+
+[tool.setuptools]
+py-modules = ["app", "auth", "citations", "index_pdfs", "middleware", "observability", "rag_engine", "store"]
+packages = ["evals", "rag"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.pycodestyle]
+# Code targets 100 cols; the historical corpus (prompt strings, log lines,
+# URLs) legitimately runs to 120 - enforce that for E501.
+max-line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# Deliberate late imports: stub third-party packages before importing code
+# under test (conftest), configure logging before submodule loggers
+# (rag/__init__), and wire optional sections at startup (app, observability).
+"tests/conftest.py" = ["E402"]
+"rag/__init__.py" = ["E402"]
+"app.py" = ["E402"]
+"observability.py" = ["E402"]
+# Prompt templates are prose - wrapping them harms diffability.
+"rag/prompts.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# greenlet's installed "tests" package would shadow this repo's tests/;
+# put the project root first on sys.path so "import tests" resolves locally.
+pythonpath = ["."]

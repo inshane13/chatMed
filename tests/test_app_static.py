@@ -1,0 +1,191 @@
+"""Static checks for modules the test suite never imports.
+
+``app.py`` starts servers and initializes the engine at import time, so no
+test executes it. These AST-based checks catch what an import would: typos,
+missing imports, and imports of symbols that do not exist in ``rag_engine``
+(the exact failure mode of the SAFETY_EMERGENCY NameError).
+"""
+
+import ast
+import builtins
+from pathlib import Path
+
+import rag_engine
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+APP_PATH = REPO_ROOT / "app.py"
+
+_BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__"}
+
+# Names referenced dynamically / injected by frameworks are rare here; keep an
+# explicit escape hatch so future additions don't silently weaken the check.
+_ALLOWED_UNBOUND = set()
+
+
+def _collect_bound_names(tree: ast.AST) -> set:
+    """Names bound anywhere in the module (flat approximation of Python scoping).
+
+    Flat-by-design: it cannot prove a runtime NameError, but reliably flags
+    typos and genuinely missing imports without false positives from scoping.
+    """
+    bound = set(_BUILTINS)
+
+    class _Binder(ast.NodeVisitor):
+        def visit_Import(self, node):
+            for alias in node.names:
+                bound.add((alias.asname or alias.name).split(".")[0])
+
+        def visit_ImportFrom(self, node):
+            for alias in node.names:
+                bound.add(alias.asname or alias.name)
+
+        def visit_ClassDef(self, node):
+            bound.add(node.name)
+            self.generic_visit(node)
+
+        def _function(self, node):
+            bound.add(node.name)
+            self.generic_visit(node)
+
+        visit_FunctionDef = _function
+        visit_AsyncFunctionDef = _function
+
+        def visit_arg(self, node):
+            bound.add(node.arg)
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Store):
+                bound.add(node.id)
+
+        def visit_ExceptHandler(self, node):
+            if node.name:
+                bound.add(node.name)
+            self.generic_visit(node)
+
+    _Binder().visit(tree)
+    return bound
+
+
+def test_app_has_no_undefined_names():
+    tree = ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
+    bound = _collect_bound_names(tree)
+    used = {
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+    unresolved = sorted((used - bound) - _ALLOWED_UNBOUND)
+    assert not unresolved, f"app.py references undefined names: {unresolved}"
+
+
+def test_app_rag_engine_imports_exist():
+    tree = ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "rag_engine":
+            missing = [
+                alias.name for alias in node.names if not hasattr(rag_engine, alias.name)
+            ]
+            assert not missing, f"rag_engine does not export: {missing}"
+
+
+def test_app_parses():
+    ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
+
+
+def test_uploads_flow_through_composer_not_modal():
+    """Uploads must arrive as composer attachments, never an Ask modal.
+
+    Chainlit's Ask* elements lock the composer while pending, which made
+    "type context first, upload later" impossible and needed input-lock
+    balancing workarounds. Composer attachments arrive as ordinary message
+    elements - no lock, no timeout, no failure messaging.
+    """
+    source = APP_PATH.read_text()
+    tree = ast.parse(source)
+
+    # No modal machinery remains anywhere.
+    assert "AskFileMessage" not in source
+    assert "No file received" not in source
+    for gone in ("_ask_and_index_pdf", "_end_input_lock", "on_upload"):
+        assert f"def {gone}" not in source
+        assert f'"{gone.removeprefix("_")}"' not in source or gone == "_ask_and_index_pdf"
+
+    # on_message inspects message elements for PDFs.
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "_is_pdf_attachment" in functions
+    assert "_index_attachments" in functions
+
+    on_message = functions["on_message"]
+    on_message_src = ast.get_source_segment(source, on_message) or ""
+    assert "message.elements" in on_message_src
+    assert "_is_pdf_attachment(el)" in on_message_src
+
+    # Attachment-only turns end early; text turns fall through to RAG.
+    assert "_index_attachments(pdfs" in on_message_src
+
+
+def test_qa_generation_streams_once():
+    """Regression guard for the doubled QA generation.
+
+    The QA branch of ``on_message`` used to call
+    ``_stream_events(engine.generate_stream(...))`` twice with identical
+    arguments, running the full Ollama generation twice per question and
+    letting the second stream overwrite the first answer in the UI.
+    """
+    tree = ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "on_message" in functions
+
+    # engine.generate_stream(...) only - the emergency and chitchat paths use
+    # engine.generator.generate_stream(...), whose func.value is not a Name.
+    engine_generate_calls = [
+        node
+        for node in ast.walk(functions["on_message"])
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "generate_stream"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "engine"
+    ]
+    assert len(engine_generate_calls) == 1, (
+        "on_message must stream generation exactly once; duplicate calls "
+        "re-run the LLM and overwrite the streamed answer"
+    )
+
+
+def test_chat_surface_is_minimal():
+    """ChatGPT-style minimalism: nothing but question and streamed answer.
+
+    - No cl.Step / cl.Pdf anywhere: Chainlit renders every Step as an
+      avatar + "Used" tool box, which read as clutter (Thinking indicator,
+      sources row).
+    - Provenance ("routed · safety · sources · ms") is a structured log.
+    - Sources surface as one muted italic line inside the answer bubble.
+    """
+    source = APP_PATH.read_text()
+    tree = ast.parse(source)
+
+    # Zero auxiliary UI artifacts in any code path.
+    assert "cl.Step" not in source, "Steps render as 'Used' boxes; keep them out of the chat"
+    assert "cl.Pdf" not in source
+
+    funcs = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    on_message = funcs["on_message"]
+    on_message_src = ast.get_source_segment(source, on_message) or ""
+    assert "Turn provenance" in on_message_src
+    assert "_send_sources_message" not in source
+
+    # Inline source footer inside the same message (display-only).
+    assert "· {len(sources)} sources" in on_message_src

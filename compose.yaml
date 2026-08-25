@@ -1,0 +1,144 @@
+services:
+  # ==========================================================================
+  # QDRANT - Vector Database (Hybrid Search: Dense + Sparse)
+  # ==========================================================================
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: qdrant_db
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      - QDRANT__SERVICE__HTTP_PORT=6333
+      - QDRANT__SERVICE__GRPC_PORT=6334
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && echo -e \"GET /readyz HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && cat <&3 | grep -q \"200 OK\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ==========================================================================
+  # ARIZE PHOENIX - Observability & Tracing
+  # ==========================================================================
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: phoenix_tracing
+    ports:
+      - "6006:6006"  # UI and collector
+      - "4317:4317"  # OTLP gRPC
+      - "4318:4318"  # OTLP HTTP
+    volumes:
+      - phoenix_storage:/phoenix/storage
+    environment:
+      - PHOENIX_PORT=6006
+      - PHOENIX_HOST=0.0.0.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s = socket.socket(); s.connect(('0.0.0.0', 6006)); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ==========================================================================
+  # CHAINLIT RAG APPLICATION (Enterprise Features)
+  # ==========================================================================
+  chatpdf_app:
+    build: .
+    container_name: chatpdf_app
+    ports:
+      - "8000:8000"
+      - "9100:9100"  # Prometheus /metrics
+    volumes:
+      - ./documents:/app/documents:ro
+      - chainlit_cache:/app/.chainlit
+      - hf_cache:/home/chainlit/.cache/huggingface
+    environment:
+      # Ollama (use host Ollama or ollama service)
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      
+      # Qdrant
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - QDRANT_COLLECTION_NAME=enterprise_kb
+      
+      # Models
+      - OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+      - OLLAMA_LLM_MODEL=deepseek-r1:14b
+      - LLM_TEMPERATURE=0.5
+      - NUM_CTX=32768
+      - NUM_PREDICT=2048
+      - TOP_P=0.9
+      
+      # Retrieval & Re-ranking
+      - CHUNK_SIZE=1500
+      - CHUNK_OVERLAP=100
+      - INITIAL_K=20
+      - FINAL_K=5
+      - RERANKER_MODEL=ms-marco-MiniLM-L-12-v2
+
+      # Docling: disable torch.compile (inductor crashes on this image)
+      - DOCLING_INFERENCE_COMPILE_TORCH_MODELS=false
+      
+      # Concurrency
+      - CHAINLIT_TIMEOUT=600
+      - MAX_CONCURRENT_REQUESTS=3
+      - REQUEST_TIMEOUT_SECONDS=120
+      
+      # Tracing (OTLP gRPC to Phoenix collector)
+      - PHOENIX_TRACING_ENABLED=true
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:4317
+      
+      # Auth (from .env file)
+      - CHAINLIT_AUTH_SECRET=${CHAINLIT_AUTH_SECRET}
+      
+      # App settings
+      - PRELOAD_KB=${PRELOAD_KB:-false}
+      
+      # HuggingFace cache location
+      - HF_HOME=/home/chainlit/.cache/huggingface
+
+      # Persistent model caches (avoid re-downloading on container recreate)
+      - FASTEMBED_CACHE_PATH=/home/chainlit/.cache/huggingface/fastembed
+      - FLASHRANK_CACHE_DIR=/home/chainlit/.cache/huggingface/flashrank
+    env_file:
+      - .env
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      phoenix:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+# ==========================================================================
+# VOLUMES
+# ==========================================================================
+volumes:
+  qdrant_storage:
+    driver: local
+  phoenix_storage:
+    driver: local
+  chainlit_cache:
+    driver: local
+  hf_cache:
+    driver: local
+
+# ==========================================================================
+# NETWORKS
+# ==========================================================================
+networks:
+  default:
+    name: chatpdf_network
+    driver: bridge
