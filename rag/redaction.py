@@ -50,7 +50,7 @@ def redact_phi(text: str) -> str:
 
 # --- PHI redaction v2 (optional Presidio NER backend) -----------------------
 #
-# When presidio-analyzer is installed (`pip install chatpdf[phi]`) redaction
+# When presidio-analyzer is installed (`pip install chatmed[phi]`) redaction
 # upgrades from regex to NER-based detection; otherwise the deterministic
 # regex pass above remains the backend. Both are heuristics - neither is
 # certified de-identification.

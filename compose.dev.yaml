@@ -76,11 +76,11 @@ services:
 # ==========================================================================
 volumes:
   qdrant_storage:
-    name: chatpdf_qdrant_storage
+    name: chatmed_qdrant_storage
     driver: local
   phoenix_storage:
-    name: chatpdf_phoenix_storage
+    name: chatmed_phoenix_storage
     driver: local
   ollama_models:
-    name: chatpdf_ollama_models
+    name: chatmed_ollama_models
     driver: local

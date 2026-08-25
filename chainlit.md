@@ -1,14 +1,14 @@
-# Welcome to Chainlit! 🚀🤖
+# Welcome to chatMed 🩺
 
-Hi there, Developer! 👋 We're excited to have you on board. Chainlit is a powerful tool designed to help you prototype, debug and share applications built on top of LLMs.
+Your medical-library companion. Attach a book or paper with the paperclip,
+then ask anything about it — chatMed reads every page and answers with
+citations you can verify.
 
-## Useful Links 🔗
+## What you can do
 
-- **Documentation:** Get started with our comprehensive [Chainlit Documentation](https://docs.chainlit.io) 📚
-- **Discord Community:** Join our friendly [Chainlit Discord](https://discord.gg/k73SQ3FyUh) to ask questions, share your projects, and connect with other developers! 💬
+- **Ask** — grounded Q&A across your uploaded books, page-referenced
+- **Summarize** — exhaustive chapter/document syntheses
+- **Extract** — pull exact values, dosages, and tables from the text
+- **Compare** — side-by-side analysis across sections or documents
 
-We can't wait to see what you create with Chainlit! Happy coding! 💻😊
-
-## Welcome screen
-
-To modify the welcome screen, edit the `chainlit.md` file at the root of your project. If you do not want a welcome screen, just leave this file empty.
+Everything runs locally: your documents never leave this machine.

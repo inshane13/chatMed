@@ -1,5 +1,5 @@
 """
-Cross-cutting observability for the ChatPDF RAG service.
+Cross-cutting observability for the chatMed RAG service.
 
 Centralizes four optional concerns so they degrade gracefully when their
 libraries are not yet installed, keeping existing behaviour intact:
@@ -196,7 +196,7 @@ def get_circuit_breaker(name: str = "default"):
 try:
     from opentelemetry import trace
 
-    _TRACER = trace.get_tracer("chatpdf")
+    _TRACER = trace.get_tracer("chatmed")
 except Exception:  # pragma: no cover - dependency optional
     _TRACER = None
 

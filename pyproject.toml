@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "chatpdf"
+name = "chatmed"
 version = "0.1.0"
-description = "Chat with your PDFs: Docling ingestion, hybrid retrieval, and streaming DeepSeek-R1 answers."
+description = "Chat with your medical books: Docling ingestion, hybrid retrieval, and streaming DeepSeek-R1 answers."
 requires-python = ">=3.12"
 readme = { text = "Chat with your PDFs via Docling, Qdrant, and streaming DeepSeek-R1.", content-type = "text/plain" }
 dependencies = [

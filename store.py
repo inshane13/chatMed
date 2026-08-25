@@ -26,7 +26,7 @@ from observability import get_logger
 logger = get_logger("store")
 
 DEFAULT_DATA_DIR = "./data"
-DEFAULT_DB_FILENAME = "chatpdf.db"
+DEFAULT_DB_FILENAME = "chatmed.db"
 
 
 def data_dir() -> str:
@@ -35,7 +35,7 @@ def data_dir() -> str:
 
 
 def db_path() -> str:
-    return os.getenv("CHATPDF_DB_PATH") or os.path.join(data_dir(), DEFAULT_DB_FILENAME)
+    return os.getenv("CHATMED_DB_PATH") or os.path.join(data_dir(), DEFAULT_DB_FILENAME)
 
 
 def _now() -> str:

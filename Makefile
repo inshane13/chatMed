@@ -1,5 +1,5 @@
 # ==========================================================================
-# ChatPDF local development / ops helpers
+# chatMed local development / ops helpers
 # ==========================================================================
 
 .PHONY: infra infra-down qdrant-ready ollama-up models dev test index lock check lint clean eval eval-live eval-live-full smoke
@@ -30,12 +30,12 @@ ollama-up:
 		echo "✓ Ollama already running"; \
 	else \
 		echo "→ Starting Ollama..."; \
-		open -a Ollama 2>/dev/null || nohup ollama serve >>/tmp/chatpdf-ollama.log 2>&1 & \
+		open -a Ollama 2>/dev/null || nohup ollama serve >>/tmp/chatmed-ollama.log 2>&1 & \
 		ok=0; i=1; while [ $$i -le 40 ]; do \
 			curl -sf -m 1 $(OLLAMA_URL) >/dev/null && ok=1 && break; \
 			sleep 0.5; i=$$((i+1)); done; \
 		if [ $$ok -eq 1 ]; then echo "✓ Ollama ready"; else \
-			echo "✗ Ollama failed to start (see /tmp/chatpdf-ollama.log)"; exit 1; fi; \
+			echo "✗ Ollama failed to start (see /tmp/chatmed-ollama.log)"; exit 1; fi; \
 	fi
 
 ## Check/pull the Ollama models this app expects (idempotent)
@@ -96,4 +96,4 @@ lint:
 
 ## Remove caches and build artifacts
 clean:
-	rm -rf __pycache__ .pytest_cache tests/__pycache__ chatpdf.egg-info evals/__pycache__ scripts/__pycache__
+	rm -rf __pycache__ .pytest_cache tests/__pycache__ *.egg-info evals/__pycache__ scripts/__pycache__

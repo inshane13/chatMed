@@ -47,9 +47,9 @@ services:
   # ==========================================================================
   # CHAINLIT RAG APPLICATION (Enterprise Features)
   # ==========================================================================
-  chatpdf_app:
+  chatmed_app:
     build: .
-    container_name: chatpdf_app
+    container_name: chatmed_app
     ports:
       - "8000:8000"
       - "9100:9100"  # Prometheus /metrics
@@ -140,5 +140,5 @@ volumes:
 # ==========================================================================
 networks:
   default:
-    name: chatpdf_network
+    name: chatmed_network
     driver: bridge

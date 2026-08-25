@@ -171,7 +171,7 @@ def test_get_store_falls_back_to_memory(monkeypatch, tmp_path):
     # A path that cannot be a database directory forces Store() to fail.
     blocker = tmp_path / "blocker"
     blocker.write_text("not a directory")
-    monkeypatch.setenv("CHATPDF_DB_PATH", str(blocker / "nested" / "impossible.db"))
+    monkeypatch.setenv("CHATMED_DB_PATH", str(blocker / "nested" / "impossible.db"))
 
     try:
         s = store_module.get_store()

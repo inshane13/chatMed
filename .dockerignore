@@ -8,7 +8,7 @@ chroma_db
 qdrant_storage
 documents
 .git
-chatpdf/
+chatmed/
 .vscode
 .idea
 *.pyc

@@ -1,1 +1,1 @@
-"""Golden-set evaluation harness for the ChatPDF RAG pipeline."""
+"""Golden-set evaluation harness for the chatMed RAG pipeline."""

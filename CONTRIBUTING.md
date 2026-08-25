@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve ChatPDF. Keep PRs small, focused, and green.
+Thanks for helping improve chatMed. Keep PRs small, focused, and green.
 
 ## Setup
 

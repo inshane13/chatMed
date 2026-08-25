@@ -1,7 +1,8 @@
-# ChatPDF
+# chatMed
 
-Chat with your PDFs: Docling-powered ingestion, hybrid (dense + sparse) retrieval with
-reranking, and streaming DeepSeek-R1 answers through a Chainlit UI — fully local.
+Chat with your medical books: Docling-powered ingestion, hybrid (dense + sparse)
+retrieval with reranking, and streaming DeepSeek-R1 answers through a Chainlit
+UI — fully local.
 
 ## Architecture
 

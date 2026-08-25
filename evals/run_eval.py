@@ -1,4 +1,4 @@
-"""Golden-set evaluation runner for the ChatPDF RAG pipeline.
+"""Golden-set evaluation runner for the chatMed RAG pipeline.
 
 Usage:
     uv run python -m evals.run_eval --mock                    # offline smoke, no services

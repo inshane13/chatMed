@@ -1,4 +1,4 @@
-"""ChatPDF RAG pipeline package.
+"""chatMed RAG pipeline package.
 
 Dependency flow is strictly downward, one direction, no cycles:
 
