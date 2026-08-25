@@ -324,34 +324,71 @@ async def _index_attachments(attachments, owner_id: str | None) -> str:
     return "\n".join(lines)
 
 
+_THINKING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+
 async def _stream_events(events, response_msg):
     """Stream answer tokens into the UI word-by-word (ChatGPT-style).
 
-    Reasoning events are consumed but never rendered - no Thinking step, no
-    auxiliary avatars. Every answer/error chunk is pushed immediately via
-    ``stream_token`` so text appears at the model's own cadence instead of
-    in batches. Returns ``(answer_text, had_error)``; error events are shown
-    inline but flagged so callers keep them out of conversation memory.
+    While waiting for the first token, an animated "Thinking" spinner cycles
+    inside the answer bubble itself - no extra avatars, steps, or rows. It
+    is cancelled the moment real content arrives so streaming starts clean.
+    Reasoning events are consumed but never rendered. Every answer/error
+    chunk is pushed immediately via ``stream_token`` so text appears at the
+    model's own cadence instead of in batches. Returns ``(answer_text,
+    had_error)``; error events are shown inline but flagged so callers keep
+    them out of conversation memory.
     """
     chunks: List[str] = []
     had_error = False
 
+    async def _spin():
+        i = 0
+        while True:
+            response_msg.content = (
+                f"{_THINKING_FRAMES[i % len(_THINKING_FRAMES)]} Thinking…"
+            )
+            try:
+                await response_msg.update()
+            except Exception:
+                return  # socket gone; final update below is best-effort too
+            await asyncio.sleep(0.35)
+            i += 1
+
+    spinner = asyncio.create_task(_spin())
+
     # aclosing closes the generator chain in THIS task on every exit path -
     # including Chainlit cancelling us mid-token (Stop button) - so httpx
     # cleanup never runs from a GC finalizer task (anyio cancel-scope noise).
-    async with aclosing(events):
-        async for event in events:
-            if event.kind == "reasoning":
-                continue
-            if event.kind == "error":
-                had_error = True
-            chunks.append(event.text)
+    try:
+        async with aclosing(events):
+            async for event in events:
+                if event.kind == "reasoning":
+                    continue
+                if not chunks and not had_error:
+                    # First real token: stop the spinner, start clean.
+                    spinner.cancel()
+                    try:
+                        await spinner
+                    except asyncio.CancelledError:
+                        pass
+                    response_msg.content = ""
+                if event.kind == "error":
+                    had_error = True
+                chunks.append(event.text)
+                try:
+                    await response_msg.stream_token(event.text)
+                except Exception as e:
+                    # Final content is set below regardless, so a failed push
+                    # only costs live rendering, never correctness.
+                    logger.debug(f"Token push failed ({e}); deferring to final update")
+    finally:
+        if not spinner.done():
+            spinner.cancel()
             try:
-                await response_msg.stream_token(event.text)
-            except Exception as e:
-                # Final content is set below regardless, so a failed push
-                # only costs live rendering, never correctness.
-                logger.debug(f"Token push failed ({e}); deferring to final update")
+                await spinner
+            except asyncio.CancelledError:
+                pass
 
     final_answer = "".join(chunks) or "I didn't produce a response. Please try again."
     response_msg.content = final_answer
