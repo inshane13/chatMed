@@ -1,0 +1,181 @@
+"""Unit tests for the SQLite chat-history data layer.
+
+Covers the chainlit BaseDataLayer contract surface we rely on: user
+persistence, thread ownership binding, transient-step filtering, listing
+scope, and feedback storage — all against a temp database via the shared
+Store wrapper.
+"""
+
+import asyncio
+
+import pytest
+from chainlit.types import Feedback, Pagination, ThreadFilter
+
+from history import SQLiteDataLayer
+from store import Store
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(path=str(tmp_path / "history.db"))
+
+
+@pytest.fixture
+def layer(store):
+    return SQLiteDataLayer(store)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def _pagination(n=10):
+    return Pagination(first=n, cursor=None)
+
+
+def _filter(user=None, search=None):
+    return ThreadFilter(feedback=None, userId=user, search=search)
+
+
+# -- users -------------------------------------------------------------------
+
+
+def test_create_and_get_user(layer):
+    from chainlit.user import User
+
+    created = run(layer.create_user(User(identifier="google:stu", display_name="Stu")))
+    assert created.id and created.identifier == "google:stu"
+
+    fetched = run(layer.get_user("google:stu"))
+    assert fetched is not None and fetched.id == created.id
+    assert run(layer.get_user("nope:x")) is None
+
+
+def test_create_user_is_idempotent(layer):
+    from chainlit.user import User
+
+    first = run(layer.create_user(User(identifier="google:stu")))
+    again = run(layer.create_user(User(identifier="google:stu")))
+    assert first.id == again.id
+
+
+# -- threads & ownership -----------------------------------------------------
+
+
+def test_update_thread_creates_binds_and_preserves_owner(layer):
+    run(layer.update_thread("t1", user_id="google:stu", name="hello"))
+    row = run(layer.get_thread("t1"))
+    assert row["userIdentifier"] == "google:stu"
+    assert row["name"] == "hello"
+
+    # Metadata-only ping (socket heartbeat style) must not clobber owner/name.
+    run(layer.update_thread("t1", metadata={"document_name": "ageing.pdf"}))
+    row = run(layer.get_thread("t1"))
+    assert row["userIdentifier"] == "google:stu"
+    assert row["name"] == "hello"
+    assert row["metadata"]["document_name"] == "ageing.pdf"
+
+
+def test_bind_owner_names_thread(layer):
+    run(layer.bind_owner("t2", "google:stu", name="what is CRISPR?"))
+    assert run(layer.get_thread_author("t2")) == "google:stu"
+    assert run(layer.get_thread("t2"))["name"] == "what is CRISPR?"
+
+
+def test_list_threads_scopes_to_identifier(layer):
+    run(layer.update_thread("mine", user_id="google:stu"))
+    run(layer.update_thread("theirs", user_id="google:other"))
+
+    mine = run(layer.list_threads(_pagination(), _filter(user="google:stu")))
+    ids = [t["id"] for t in mine.data]
+    assert ids == ["mine"]
+
+    anon = run(layer.list_threads(_pagination(), _filter(user=None)))
+    assert anon.data == []
+
+
+def test_list_threads_search_matches_output(layer):
+    run(layer.bind_owner("t3", "google:stu"))
+    run(
+        layer.create_step(
+            {
+                "id": "s3",
+                "threadId": "t3",
+                "type": "assistant_message",
+                "output": "telomere attrition drives aging",
+                "metadata": {},
+            }
+        )
+    )
+
+    hit = run(layer.list_threads(_pagination(), _filter(user="google:stu", search="telomere")))
+    miss = run(layer.list_threads(_pagination(), _filter(user="google:stu", search="quantum")))
+    assert [t["id"] for t in hit.data] == ["t3"]
+    assert miss.data == []
+
+
+# -- steps & transient filtering ----------------------------------------------
+
+
+def test_transient_steps_are_never_persisted(layer):
+    run(layer.bind_owner("t4", "google:stu"))
+    run(
+        layer.create_step(
+            {
+                "id": "spin",
+                "threadId": "t4",
+                "type": "assistant_message",
+                "output": "⠋ Processing your document…",
+                "metadata": {"transient": True},
+            }
+        )
+    )
+    thread = run(layer.get_thread("t4"))
+    assert thread["steps"] == []
+
+
+def test_step_upsert_updates_in_place(layer):
+    run(layer.bind_owner("t5", "google:stu"))
+    base = {
+        "id": "s5",
+        "threadId": "t5",
+        "type": "assistant_message",
+        "output": "",
+        "metadata": {},
+    }
+    run(layer.create_step(dict(base)))
+    run(layer.update_step({**base, "output": "final answer text"}))
+
+    thread = run(layer.get_thread("t5"))
+    assert len(thread["steps"]) == 1
+    assert thread["steps"][0]["output"] == "final answer text"
+
+
+def test_delete_thread_cascades_steps(layer):
+    run(layer.bind_owner("t6", "google:stu"))
+    run(
+        layer.create_step(
+            {
+                "id": "s6",
+                "threadId": "t6",
+                "type": "user_message",
+                "output": "q",
+                "metadata": {},
+            }
+        )
+    )
+    run(layer.delete_thread("t6"))
+
+    assert run(layer.get_thread("t6")) is None
+    assert run(layer.get_thread_author("t6")) == ""
+
+
+# -- feedback ------------------------------------------------------------------
+
+
+def test_feedback_upsert_and_delete(layer):
+    fid = run(layer.upsert_feedback(Feedback(forId="s9", value=1, comment="nice")))
+    assert fid
+
+    deleted = run(layer.delete_feedback(fid))
+    assert deleted is True

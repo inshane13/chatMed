@@ -87,6 +87,46 @@ CREATE TABLE IF NOT EXISTS acl (
     PRIMARY KEY (doc_id, owner_id)
 );
 CREATE INDEX IF NOT EXISTS idx_acl_owner ON acl(owner_id);
+CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY,
+    user_identifier TEXT,
+    name TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    metadata_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_identifier, updated_at DESC);
+CREATE TABLE IF NOT EXISTS steps (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    parent_id TEXT,
+    name TEXT,
+    type TEXT,
+    command TEXT,
+    is_error INTEGER NOT NULL DEFAULT 0,
+    input_json TEXT,
+    output_json TEXT,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_steps_thread ON steps(thread_id, created_at);
+CREATE TABLE IF NOT EXISTS thread_elements (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT,
+    mime TEXT,
+    name TEXT,
+    path TEXT,
+    url TEXT,
+    display TEXT,
+    for_id TEXT
+);
+CREATE TABLE IF NOT EXISTS feedbacks (
+    id TEXT PRIMARY KEY,
+    for_id TEXT,
+    thread_id TEXT,
+    value INTEGER NOT NULL,
+    comment TEXT
+);
 """
 
 
@@ -122,8 +162,16 @@ class Store:
                     self._conn.execute(
                         "ALTER TABLE messages ADD COLUMN feedback INTEGER"
                     )
+                ucols = {
+                    row[1]
+                    for row in self._conn.execute("PRAGMA table_info(users)")
+                }
+                if ucols and "identifier" not in ucols:
+                    self._conn.execute(
+                        "ALTER TABLE users ADD COLUMN identifier TEXT"
+                    )
         except Exception as e:
-            logger.warning(f"messages.feedback migration skipped ({e}); continuing")
+            logger.warning(f"schema migration skipped ({e}); continuing")
 
     # -- internals -----------------------------------------------------------
 
@@ -149,6 +197,18 @@ class Store:
     @staticmethod
     def _as_dict(row: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
         return dict(row) if row is not None else None
+
+    # -- generic accessors (used by the chainlit history data layer) ---------
+
+    def execute(self, sql: str, params: Tuple = ()) -> bool:
+        return self._write(sql, params)
+
+    def fetchone(self, sql: str, params: Tuple = ()) -> Optional[sqlite3.Row]:
+        rows = self._query(sql, params)
+        return rows[0] if rows else None
+
+    def fetchall(self, sql: str, params: Tuple = ()) -> List[sqlite3.Row]:
+        return self._query(sql, params)
 
     # -- users ---------------------------------------------------------------
 
