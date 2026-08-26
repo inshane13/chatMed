@@ -203,6 +203,24 @@ def test_attach_flow_single_bubble_with_cta():
     assert source.count("queries_total.inc()") == 2
 
 
+def test_empty_user_echo_bubble_is_suppressed():
+    """Attachment-only sends render an empty user bubble in chainlit.
+
+    UserMessage renders its rounded content box even when the send carried
+    no text (the file chip is a sibling above it). We suppress that via
+    custom.js; this pins the wiring and the targeted selector so a chainlit
+    upgrade that changes the DOM fails loudly here instead of silently
+    regressing the UI.
+    """
+    cfg = (REPO_ROOT / ".chainlit" / "config.toml").read_text()
+    assert 'custom_js = "/public/custom.js"' in cfg
+
+    js = (REPO_ROOT / "public" / "custom.js").read_text()
+    assert "MutationObserver" in js
+    # The selector pair unique to chainlit's user bubble (sourcemap-verified).
+    assert "div.bg-accent.rounded-3xl" in js
+
+
 def test_chat_surface_is_minimal():
     """ChatGPT-style minimalism: nothing but question and streamed answer.
 
