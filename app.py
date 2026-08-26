@@ -277,26 +277,31 @@ def _is_pdf_attachment(element) -> bool:
     )
 
 
-async def _index_attachments(attachments, owner_id: str | None) -> str:
-    """Index every attached PDF; returns a per-file summary for the user.
+async def _index_attachments(attachments, owner_id: str | None):
+    """Index every attached PDF behind a blinking status bubble.
 
-    Failures are reported per file and never abort the remaining batch.
+    Each file gets ONE message: an animated "Processing your document…"
+    spinner while work runs, replaced exactly once by the outcome. Returns
+    ``(results, notes)`` so callers can add follow-up text without resending
+    per-file lines as duplicate bubbles.
     """
-    lines: List[str] = []
+    results, notes = [], []
     for pdf in attachments:
-        note = cl.Message(content=f"Processing `{pdf.name}`")
+        note = cl.Message(content="")
         await note.send()
+        spin = _spinner_task(note, "Processing your document…")
+        chunks, error = 0, None
 
         # Retain a content-addressed copy so citations can open the original
         # file later; indexing falls back to the session copy when retention
-        # fails.
-        stored_path, sha256 = await asyncio.to_thread(
-            store_layer.persist_upload, pdf.path, pdf.name, owner_id
-        )
-        index_path = stored_path or pdf.path
-
+        # fails. Retention is inside the try so its failures get the same
+        # graceful ✗ treatment as parsing/indexing errors.
         try:
-            chunk_count = await _index_pdf(index_path, owner_id)
+            stored_path, sha256 = await asyncio.to_thread(
+                store_layer.persist_upload, pdf.path, pdf.name, owner_id
+            )
+            index_path = stored_path or pdf.path
+            chunks = await _index_pdf(index_path, owner_id)
             doc_id = engine.ingestor.stable_doc_id(index_path)
             store_layer.get_store().record_document(
                 doc_id,
@@ -305,26 +310,54 @@ async def _index_attachments(attachments, owner_id: str | None) -> str:
                 stored_path=stored_path,
                 sha256=sha256,
                 doc_type=engine.config.default_doc_type,
-                chunks=chunk_count,
+                chunks=chunks,
             )
             cl.user_session.set("document_name", pdf.name)
-            note.content = f"✓ Indexed **{pdf.name}** ({chunk_count} chunks)"
-            await note.update()
-            lines.append(note.content)
+            await _stop_spinner(spin)
+            note.content = f"✓ Indexed **{pdf.name}** ({chunks} chunks)"
         except Exception as e:
             logger.exception(f"Error indexing attachment {pdf.name}")
+            await _stop_spinner(spin)
+            error = str(e)
             note.content = (
                 f"✗ Could not index **{pdf.name}**: {e}\n\n"
                 "_If this keeps happening, restart the backing services "
                 "(`make infra`) and re-attach the file — indexing rebuilds "
                 "automatically after data loss._"
             )
-            await note.update()
-            lines.append(note.content)
-    return "\n".join(lines)
+        await note.update()
+        results.append({"name": pdf.name, "chunks": chunks, "error": error})
+        notes.append(note)
+    return results, notes
 
 
 _THINKING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+
+def _spinner_task(msg, label: str):
+    """Cycle braille frames + label into a bubble until stopped."""
+    async def _spin():
+        i = 0
+        while True:
+            msg.content = f"{_THINKING_FRAMES[i % len(_THINKING_FRAMES)]} {label}"
+            try:
+                await msg.update()
+            except Exception:
+                return  # socket gone; final update below is best-effort too
+            await asyncio.sleep(0.35)
+            i += 1
+
+    return asyncio.create_task(_spin())
+
+
+async def _stop_spinner(task) -> None:
+    """Cancel-safe stop: callable twice, never raises, never leaks the task."""
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 async def _stream_events(events, response_msg):
@@ -341,21 +374,7 @@ async def _stream_events(events, response_msg):
     """
     chunks: List[str] = []
     had_error = False
-
-    async def _spin():
-        i = 0
-        while True:
-            response_msg.content = (
-                f"{_THINKING_FRAMES[i % len(_THINKING_FRAMES)]} Thinking…"
-            )
-            try:
-                await response_msg.update()
-            except Exception:
-                return  # socket gone; final update below is best-effort too
-            await asyncio.sleep(0.35)
-            i += 1
-
-    spinner = asyncio.create_task(_spin())
+    spinner = _spinner_task(response_msg, "Thinking…")
 
     # aclosing closes the generator chain in THIS task on every exit path -
     # including Chainlit cancelling us mid-token (Stop button) - so httpx
@@ -367,11 +386,7 @@ async def _stream_events(events, response_msg):
                     continue
                 if not chunks and not had_error:
                     # First real token: stop the spinner, start clean.
-                    spinner.cancel()
-                    try:
-                        await spinner
-                    except asyncio.CancelledError:
-                        pass
+                    await _stop_spinner(spinner)
                     response_msg.content = ""
                 if event.kind == "error":
                     had_error = True
@@ -383,12 +398,7 @@ async def _stream_events(events, response_msg):
                     # only costs live rendering, never correctness.
                     logger.debug(f"Token push failed ({e}); deferring to final update")
     finally:
-        if not spinner.done():
-            spinner.cancel()
-            try:
-                await spinner
-            except asyncio.CancelledError:
-                pass
+        await _stop_spinner(spinner)
 
     final_answer = "".join(chunks) or "I didn't produce a response. Please try again."
     response_msg.content = final_answer
@@ -433,10 +443,18 @@ async def on_message(message: cl.Message):
         el for el in (message.elements or []) if not _is_pdf_attachment(el)
     ]
     if pdfs:
-        summary = await _index_attachments(pdfs, owner_id)
+        results, notes = await _index_attachments(pdfs, owner_id)
         if not query.strip():
-            await cl.Message(content=summary).send()
-            queries_total.inc()
+            # Attach-only turn: invite the next action inside the last
+            # bubble - no extra avatars, no duplicate summary rows. Skipped
+            # when anything failed so the ✗ guidance stays uncluttered.
+            if notes and all(r["error"] is None for r in results):
+                last = notes[-1]
+                last.content += "\n\nFeel free to ask anything about your document."
+                try:
+                    await last.update()
+                except Exception as e:
+                    logger.debug(f"CTA update failed ({e})")
             return
     elif ignored:
         names = ", ".join(f"`{getattr(el, 'name', 'file')}`" for el in ignored[:3])

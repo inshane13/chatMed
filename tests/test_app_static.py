@@ -161,6 +161,48 @@ def test_qa_generation_streams_once():
     )
 
 
+def test_attach_flow_single_bubble_with_cta():
+    """Attach-only turns: one animated bubble per file, zero duplicates.
+
+    The old flow updated each per-file bubble AND re-sent the same lines as
+    an aggregate message (identical bubbles twice). Now: animated
+    'Processing your document…' state, exactly one final update per file,
+    CTA appended inside the last bubble on full success, and indexing turns
+    no longer counted as retrieval queries.
+    """
+    source = APP_PATH.read_text()
+    tree = ast.parse(source)
+    funcs = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    ia_src = ast.get_source_segment(
+        source, funcs["_index_attachments"]
+    ) or ""
+    assert '"Processing your document…"' in ia_src
+    assert "_spinner_task(note" in ia_src
+    assert "_stop_spinner(spin)" in ia_src
+    assert "lines.append(note.content)" not in ia_src
+
+    # Spinner helper is shared by both flows (DRY), defined exactly once.
+    assert source.count("def _spinner_task(") == 1
+    stream_src = ast.get_source_segment(
+        source, funcs["_stream_events"]
+    ) or ""
+    assert "_spinner_task(response_msg" in stream_src
+
+    # The duplicate aggregate send is gone for good.
+    assert "cl.Message(content=summary)" not in source
+
+    om_src = ast.get_source_segment(source, funcs["on_message"]) or ""
+    assert "Feel free to ask anything about your document." in om_src
+    # Indexing is not a query: the only two increments left are the RAG tail
+    # and the shared emergency/chitchat turn closer.
+    assert source.count("queries_total.inc()") == 2
+
+
 def test_chat_surface_is_minimal():
     """ChatGPT-style minimalism: nothing but question and streamed answer.
 
