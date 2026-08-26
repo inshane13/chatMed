@@ -4,11 +4,12 @@ import os
 import time
 import uuid
 from contextlib import aclosing
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import chainlit as cl
 
 import auth as auth_layer
+import history as history_layer
 import store as store_layer
 from citations import (
     cited_sources,
@@ -45,6 +46,39 @@ logger = get_logger("app")
 
 start_metrics_server()
 install_quiet_unraisable_hook()
+
+# Persistent chat history: local SQLite data layer powers the sidebar and
+# resume. Signed-in users get full history; anonymous requesters see none.
+_data_layer_instance = history_layer.SQLiteDataLayer(store_layer.get_store())
+
+
+@cl.data_layer
+def _data_layer():
+    return _data_layer_instance
+
+
+def _thread_id() -> Optional[str]:
+    try:
+        return getattr(cl.context.session, "thread_id", None)
+    except Exception:
+        return None
+
+
+async def _bind_thread_owner(name: Optional[str] = None) -> None:
+    """Attach the resolved chatmed owner to the active chainlit thread.
+
+    chainlit only forwards user_id on authenticated session init; this
+    guarantees ownership is bound on our side too (first turn, uploads),
+    which the resume authorization and sidebar listing both key off.
+    """
+    owner = _current_owner_id()
+    tid = _thread_id()
+    if not owner or not tid or owner.startswith("anon:"):
+        return
+    try:
+        await _data_layer_instance.bind_owner(tid, owner, name)
+    except Exception as e:
+        logger.debug(f"Thread owner binding skipped ({e})")
 
 # OAuth login (Google) when configured; anonymous session isolation otherwise.
 auth_layer.register_oauth()
@@ -280,14 +314,14 @@ def _is_pdf_attachment(element) -> bool:
 async def _index_attachments(attachments, owner_id: str | None):
     """Index every attached PDF behind a blinking status bubble.
 
-    Each file gets ONE message: an animated "Processing your document…"
-    spinner while work runs, replaced exactly once by the outcome. Returns
-    ``(results, notes)`` so callers can add follow-up text without resending
-    per-file lines as duplicate bubbles.
+    Each file gets ONE transient message: an animated "Processing your
+    document…" spinner while work runs. Success removes it entirely (the
+    caller posts the CTA); failures keep a ✗ bubble with recovery hints.
+    Returns structured results ``[{name, chunks, error}]``.
     """
-    results, notes = [], []
+    results = []
     for pdf in attachments:
-        note = cl.Message(content="")
+        note = cl.Message(content="", metadata={"transient": True})
         await note.send()
         spin = _spinner_task(note, "Processing your document…")
         chunks, error = 0, None
@@ -314,7 +348,8 @@ async def _index_attachments(attachments, owner_id: str | None):
             )
             cl.user_session.set("document_name", pdf.name)
             await _stop_spinner(spin)
-            note.content = f"✓ Indexed **{pdf.name}** ({chunks} chunks)"
+            await _bind_thread_owner()
+            await note.remove()  # success leaves no trace; the CTA speaks
         except Exception as e:
             logger.exception(f"Error indexing attachment {pdf.name}")
             await _stop_spinner(spin)
@@ -325,10 +360,9 @@ async def _index_attachments(attachments, owner_id: str | None):
                 "(`make infra`) and re-attach the file — indexing rebuilds "
                 "automatically after data loss._"
             )
-        await note.update()
+            await note.update()
         results.append({"name": pdf.name, "chunks": chunks, "error": error})
-        notes.append(note)
-    return results, notes
+    return results
 
 
 _THINKING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -406,6 +440,48 @@ async def _stream_events(events, response_msg):
     return final_answer, had_error
 
 
+@cl.on_chat_resume
+async def on_chat_resume(thread: cl.ThreadDict):
+    """Restore conversation memory when the user reopens a past chat.
+
+    Authorization mirrors chainlit's socket check (thread owner ≡ resolved
+    identity). Only substantive steps were persisted (transient ones are
+    filtered at write time), so reconstruction is straightforward.
+    """
+    owner = _current_owner_id()
+    thread_owner = thread.get("userIdentifier")
+    if owner is None or (thread_owner and thread_owner != owner):
+        await cl.Message(
+            content="You don't have access to this conversation."
+        ).send()
+        return
+
+    restored: List[Dict] = []
+    for step in sorted(
+        thread.get("steps", []), key=lambda s: s.get("createdAt") or ""
+    ):
+        stype = step.get("type") or ""
+        if stype not in ("user_message", "assistant_message"):
+            continue
+        content = step.get("output")
+        if isinstance(content, str) and content.strip():
+            restored.append(
+                {
+                    "role": "user" if stype == "user_message" else "assistant",
+                    "content": content,
+                }
+            )
+
+    cl.user_session.set("history", restored[-12:])
+    metadata = thread.get("metadata") or {}
+    if metadata.get("document_name"):
+        cl.user_session.set("document_name", metadata["document_name"])
+    logger.info(
+        f"Chat resumed | thread={thread.get('id')} "
+        f"restored_messages={len(restored)}"
+    )
+
+
 @cl.on_message
 async def on_message(message: cl.Message):
     query = message.content
@@ -434,6 +510,11 @@ async def on_message(message: cl.Message):
     )
     logger.info(f"Query received | query={query[:60]}")
 
+    # Name + own the thread from its first real question (deterministic,
+    # free) so the history sidebar is meaningful immediately.
+    if query.strip():
+        await _bind_thread_owner(query.strip()[:60])
+
     # Composer attachments: PDFs arrive as ordinary message elements, so
     # uploads never lock the composer and users can pair context text with a
     # document in one bubble. Index first; if the bubble also carries text,
@@ -443,18 +524,15 @@ async def on_message(message: cl.Message):
         el for el in (message.elements or []) if not _is_pdf_attachment(el)
     ]
     if pdfs:
-        results, notes = await _index_attachments(pdfs, owner_id)
+        results = await _index_attachments(pdfs, owner_id)
         if not query.strip():
-            # Attach-only turn: invite the next action inside the last
-            # bubble - no extra avatars, no duplicate summary rows. Skipped
-            # when anything failed so the ✗ guidance stays uncluttered.
-            if notes and all(r["error"] is None for r in results):
-                last = notes[-1]
-                last.content += "\n\nFeel free to ask anything about your document."
-                try:
-                    await last.update()
-                except Exception as e:
-                    logger.debug(f"CTA update failed ({e})")
+            # Attach-only turn: a single friendly invitation, only when
+            # every file indexed cleanly (failures keep their ✗ guidance).
+            if results and all(r["error"] is None for r in results):
+                await cl.Message(
+                    content="Feel free to ask anything about your document.",
+                    metadata={"transient": True},
+                ).send()
             return
     elif ignored:
         names = ", ".join(f"`{getattr(el, 'name', 'file')}`" for el in ignored[:3])

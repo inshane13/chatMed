@@ -184,7 +184,9 @@ def test_attach_flow_single_bubble_with_cta():
     assert '"Processing your document…"' in ia_src
     assert "_spinner_task(note" in ia_src
     assert "_stop_spinner(spin)" in ia_src
-    assert "lines.append(note.content)" not in ia_src
+    # Success vanishes entirely; only failures leave a visible bubble.
+    assert "await note.remove()" in ia_src
+    assert "✓ Indexed" not in ia_src
 
     # Spinner helper is shared by both flows (DRY), defined exactly once.
     assert source.count("def _spinner_task(") == 1
@@ -201,6 +203,35 @@ def test_attach_flow_single_bubble_with_cta():
     # Indexing is not a query: the only two increments left are the RAG tail
     # and the shared emergency/chitchat turn closer.
     assert source.count("queries_total.inc()") == 2
+
+
+def test_chat_history_wiring():
+    """Persistent history: sqlite data layer + resume + transient markers.
+
+    - The data layer is registered via chainlit's factory decorator.
+    - on_chat_resume restores memory and authorizes by thread owner.
+    - Transient UI states (processing notes, CTA) are marked so the layer
+      never persists them into resumed conversations.
+    """
+    source = APP_PATH.read_text()
+    assert "@cl.data_layer" in source
+    assert "SQLiteDataLayer(store_layer.get_store())" in source
+
+    tree = ast.parse(source)
+    funcs = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "on_chat_resume" in funcs
+    resume_src = ast.get_source_segment(
+        source, funcs["on_chat_resume"]
+    ) or ""
+    assert "userIdentifier" in resume_src  # authorization check present
+    assert "history" in resume_src         # memory restoration present
+
+    # Transient marker applied to processing notes and the CTA message.
+    assert source.count('metadata={"transient": True}') >= 2
 
 
 def test_empty_user_echo_bubble_is_suppressed():
