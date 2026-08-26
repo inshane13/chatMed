@@ -92,6 +92,30 @@ def test_app_parses():
     ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
 
 
+def test_app_only_uses_real_chainlit_attributes():
+    """Every ``cl.<attr>`` referenced by app.py must exist on the library.
+
+    app.py is never imported by the suite (it starts servers at import
+    time), so a wrong attribute like ``cl.ThreadDict`` only explodes when
+    chainlit boots. Walk the AST and validate each reference against the
+    installed package - this runs against real chainlit, which conftest
+    deliberately does not stub.
+    """
+    import chainlit
+
+    tree = ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
+    used = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "cl"
+    }
+    assert used, "guard became vacuous: no cl.* references found"
+    missing = sorted(attr for attr in used if not hasattr(chainlit, attr))
+    assert not missing, f"app.py references non-existent chainlit attrs: {missing}"
+
+
 def test_uploads_flow_through_composer_not_modal():
     """Uploads must arrive as composer attachments, never an Ask modal.
 

@@ -7,6 +7,7 @@ from contextlib import aclosing
 from typing import Dict, List, Optional
 
 import chainlit as cl
+from chainlit.types import ThreadDict
 
 import auth as auth_layer
 import history as history_layer
@@ -441,7 +442,7 @@ async def _stream_events(events, response_msg):
 
 
 @cl.on_chat_resume
-async def on_chat_resume(thread: cl.ThreadDict):
+async def on_chat_resume(thread: ThreadDict):
     """Restore conversation memory when the user reopens a past chat.
 
     Authorization mirrors chainlit's socket check (thread owner ≡ resolved
