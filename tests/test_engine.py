@@ -2,7 +2,7 @@
 
 import asyncio
 
-from rag_engine import (
+from rag import (
     EMERGENCY_MESSAGE,
     SAFETY_EMERGENCY,
     SAFETY_NORMAL,
@@ -17,7 +17,7 @@ class FakeRetriever:
     def __init__(self):
         self.calls = []
 
-    def retrieve(self, query, session_id=None, task=TASK_QA, owner_id=None, extra_doc_ids=None):
+    def retrieve(self, query, session_id=None, task=TASK_QA, owner_id=None, extra_doc_ids=None, thread_id=None):
         self.calls.append((query, session_id, task, owner_id, extra_doc_ids))
         return [query]
 

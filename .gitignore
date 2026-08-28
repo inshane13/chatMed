@@ -2,6 +2,9 @@
 .env
 .env.*
 
+# Personal interview-prep / resume notes (never committed)
+.resume/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -25,9 +28,18 @@ htmlcov/
 # Chainlit session file storage
 .files/
 
+# Chainlit auto-regenerates all translation locales on every app/test run.
+# Only en-US is tailored/committed; ignore the rest so they stay out of git.
+.chainlit/translations/*
+!.chainlit/translations/en-US.json
+
 # Runtime artifacts
 index_manifest.json
 *.tmp
+
+# Browser smoke harness outputs
+screenshots/
+scripts/smoke_baseline.json
 
 # Persisted app data (SQLite store + retained uploads)
 data/

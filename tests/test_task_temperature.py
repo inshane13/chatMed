@@ -2,7 +2,7 @@
 
 import pytest
 
-from rag_engine import (
+from rag import (
     TASK_CHITCHAT,
     TASK_COMPARE,
     TASK_EXTRACT,

@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag import redaction
-from rag_engine import (
+from rag import (
     Ingestor,
-    _merge_spans,
     get_phi_analyzer,
+    merge_spans,
     redact_phi,
     redact_with_presidio,
+    redaction,
 )
 
 
@@ -41,24 +41,24 @@ def reset_presidio_state(monkeypatch):
 
 # -- span merging --------------------------------------------------------------
 
-def test_merge_spans_disjoint():
+def testmerge_spans_disjoint():
     spans = [(0, 5, "A"), (10, 15, "B")]
-    assert _merge_spans(spans) == spans
+    assert merge_spans(spans) == spans
 
 
-def test_merge_spans_overlapping_keeps_first_label():
-    merged = _merge_spans([(0, 6, "PERSON"), (4, 12, "PHONE_NUMBER")])
+def testmerge_spans_overlapping_keeps_first_label():
+    merged = merge_spans([(0, 6, "PERSON"), (4, 12, "PHONE_NUMBER")])
     assert merged == [(0, 12, "PERSON")]
 
 
-def test_merge_spans_adjacent_touching():
-    merged = _merge_spans([(0, 5, "A"), (5, 9, "B")])
+def testmerge_spans_adjacent_touching():
+    merged = merge_spans([(0, 5, "A"), (5, 9, "B")])
     assert len(merged) == 1
     assert merged[0][:2] == (0, 9)
 
 
-def test_merge_spans_unsorted_input():
-    merged = _merge_spans([(8, 10, "B"), (0, 4, "A"), (3, 9, "C")])
+def testmerge_spans_unsorted_input():
+    merged = merge_spans([(8, 10, "B"), (0, 4, "A"), (3, 9, "C")])
     assert merged == [(0, 10, "A")]
 
 

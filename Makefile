@@ -7,7 +7,7 @@
 OLLAMA_URL := http://localhost:11434/api/tags
 QDRANT_URL := http://localhost:6333
 
-## Start backing infra (Qdrant + Phoenix) for local dev
+## Start backing infra (Qdrant) for local dev
 infra:
 	docker compose -f compose.dev.yaml up -d
 
@@ -46,7 +46,7 @@ models:
 
 ## Run everything: infra + readiness gates, then the Chainlit app on :8000
 dev: infra qdrant-ready ollama-up
-	@echo "→ App http://localhost:8000 · Qdrant http://localhost:6333/dashboard · Metrics http://localhost:9100/metrics"
+	@echo "→ App http://localhost:8000 · Qdrant http://localhost:6333/dashboard"
 	uv run chainlit run app.py
 
 ## Run the test suite
@@ -87,7 +87,7 @@ lockfile:
 
 ## Syntax-check every module
 check:
-	uv run python -m py_compile app.py index_pdfs.py middleware.py observability.py rag_engine.py store.py citations.py
+	uv run python -m py_compile app.py index_pdfs.py middleware.py observability.py store.py citations.py
 	uv run python -m compileall -q rag evals
 
 ## Lint (ruff: pycodestyle/pyflakes/import-order/bugbear)

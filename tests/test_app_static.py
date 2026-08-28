@@ -2,7 +2,7 @@
 
 ``app.py`` starts servers and initializes the engine at import time, so no
 test executes it. These AST-based checks catch what an import would: typos,
-missing imports, and imports of symbols that do not exist in ``rag_engine``
+missing imports, and imports of symbols that do not exist in ``rag``
 (the exact failure mode of the SAFETY_EMERGENCY NameError).
 """
 
@@ -10,7 +10,7 @@ import ast
 import builtins
 from pathlib import Path
 
-import rag_engine
+import rag
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_PATH = REPO_ROOT / "app.py"
@@ -78,14 +78,14 @@ def test_app_has_no_undefined_names():
     assert not unresolved, f"app.py references undefined names: {unresolved}"
 
 
-def test_app_rag_engine_imports_exist():
+def test_app_rag_imports_exist():
     tree = ast.parse(APP_PATH.read_text(), filename=str(APP_PATH))
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "rag_engine":
+        if isinstance(node, ast.ImportFrom) and node.module == "rag":
             missing = [
-                alias.name for alias in node.names if not hasattr(rag_engine, alias.name)
+                alias.name for alias in node.names if not hasattr(rag, alias.name)
             ]
-            assert not missing, f"rag_engine does not export: {missing}"
+            assert not missing, f"rag does not export: {missing}"
 
 
 def test_app_parses():
@@ -190,7 +190,7 @@ def test_attach_flow_single_bubble_with_cta():
 
     The old flow updated each per-file bubble AND re-sent the same lines as
     an aggregate message (identical bubbles twice). Now: animated
-    'Processing your document…' state, exactly one final update per file,
+    'Learning from <file>…' state, exactly one final update per file,
     CTA appended inside the last bubble on full success, and indexing turns
     no longer counted as retrieval queries.
     """
@@ -205,12 +205,12 @@ def test_attach_flow_single_bubble_with_cta():
     ia_src = ast.get_source_segment(
         source, funcs["_index_attachments"]
     ) or ""
-    assert '"Processing your document…"' in ia_src
+    assert '"Learning from {pdf.name}…"' in ia_src
     assert "_spinner_task(note" in ia_src
     assert "_stop_spinner(spin)" in ia_src
     # Success vanishes entirely; only failures leave a visible bubble.
     assert "await note.remove()" in ia_src
-    assert "✓ Indexed" not in ia_src
+    assert "✓ Learned" not in ia_src
 
     # Spinner helper is shared by both flows (DRY), defined exactly once.
     assert source.count("def _spinner_task(") == 1
@@ -223,7 +223,7 @@ def test_attach_flow_single_bubble_with_cta():
     assert "cl.Message(content=summary)" not in source
 
     om_src = ast.get_source_segment(source, funcs["on_message"]) or ""
-    assert "Feel free to ask anything about your document." in om_src
+    assert "Attached. Ask me anything about it." in om_src
     # Indexing is not a query: the only two increments left are the RAG tail
     # and the shared emergency/chitchat turn closer.
     assert source.count("queries_total.inc()") == 2
@@ -276,6 +276,53 @@ def test_empty_user_echo_bubble_is_suppressed():
     assert "div.bg-accent.rounded-3xl" in js
 
 
+def test_avatar_and_marker_scan():
+    """R6: the broken-avatar fix must keep the library marker detectable.
+
+    Chainlit renders each assistant row as `.ai-message` with the avatar
+    `<img>` FIRST, so `textContent` on the row begins with its alt text
+    ("Avatar for MedAssist") and a startsWith(marker) check never matches -
+    the CM_LIBRARY_PAYLOAD bubble then leaks into the chat. The marker scan
+    must read from the row's content wrapper instead, and the avatar must be
+    pinned to a real file so the alt text never shows.
+    """
+    js = (REPO_ROOT / "public" / "custom.js").read_text()
+    assert ".ai-message" in js
+    assert '".flex.flex-col.items-start") || ai' in js, \
+        "marker scan must skip the avatar alt-text prefix"
+    assert '"CM_LIBRARY_PAYLOAD:"' in js
+
+    cfg = (REPO_ROOT / ".chainlit" / "config.toml").read_text()
+    assert 'default_avatar_file_url = "/public/avatar.svg"' in cfg
+    assert (REPO_ROOT / "public" / "avatar.svg").is_file(), \
+        "avatar file must exist or the image re-breaks"
+
+
+def test_no_heads_up_warnings_and_simple_copy():
+    """R6: relevance verdicts no longer spam the chat, and copy is minimal.
+
+    The first-2000-chars classifier causes false positives (medical PDFs
+    flagged as unrelated), so no user-facing "Heads up" warning may exist.
+    Zero-hit / low-score turns use one plain "I don't know how to answer
+    about that" message.
+    """
+    source = APP_PATH.read_text()
+    assert "Heads up" not in source, "relevance warnings removed from app.py"
+    assert "doesn't appear to be related" not in source
+
+    assert "_NO_ANSWER_MESSAGE" in source
+    assert (
+        "I don't know how to answer about that" in source
+    ), "no-answer copy present"
+    # Both zero-hit and abstention branches send the same message.
+    assert source.count("content=_NO_ANSWER_MESSAGE") >= 2
+
+    # Simplified welcome/empty-state copy.
+    assert "Documents ready. Ask me anything about them" in source
+    assert "Attached. Ask me anything about it." in source
+    assert "Attach a PDF (paperclip or drag & drop)" in source
+
+
 def test_chat_surface_is_minimal():
     """ChatGPT-style minimalism: nothing but question and streamed answer.
 
@@ -284,6 +331,8 @@ def test_chat_surface_is_minimal():
       sources row).
     - Provenance ("routed · safety · sources · ms") is a structured log.
     - Sources surface as one muted italic line inside the answer bubble.
+    - R2: cited documents also ride the answer as one small clickable file
+      chip each (cl.File), served by chainlit's own /project/file route.
     """
     source = APP_PATH.read_text()
     tree = ast.parse(source)
@@ -303,4 +352,8 @@ def test_chat_surface_is_minimal():
     assert "_send_sources_message" not in source
 
     # Inline source footer inside the same message (display-only).
-    assert "· {len(sources)} sources" in on_message_src
+    assert "label = \"cited sources\" if cited else \"sources\"" in on_message_src
+
+    # R2: clickable citation chips per cited document.
+    assert "_attach_citation_files" in on_message_src
+    assert "_attach_citation_files" in funcs, "citation helper is module-level"

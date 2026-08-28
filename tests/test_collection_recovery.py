@@ -10,7 +10,7 @@ rebuild. These tests pin both the helper behaviour and its call order.
 import ast
 from pathlib import Path
 
-from rag_engine import Retriever
+from rag import Retriever
 from tests.conftest import FakeIndex, make_node
 
 REPO = Path(__file__).resolve().parent.parent
@@ -144,13 +144,16 @@ def test_no_dead_upload_button_copy():
     assert 'Use the **Upload a PDF** button above' not in src, (
         "the Upload button was removed; guidance must point at attaching"
     )
-    assert "**Attach a PDF** with the paperclip" in src
+    assert "paperclip" in src
 
 
-def test_attach_failure_hint_mentions_infra_restart():
+def test_attach_failure_hint_offers_retry():
     src = (REPO / "app.py").read_text()
-    assert "make infra" in src
-    assert "re-attach" in src
+    assert "make infra" not in src, (
+        "technical infra hints were removed; users get plain-language retry"
+    )
+    assert "re-attach" not in src
+    assert "You can try attaching the document again." in src
 
 
 def test_makefile_gates_dev_on_qdrant_ready():

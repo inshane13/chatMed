@@ -245,8 +245,8 @@ def validate_claims(answer_text: str) -> ClaimReport:
     """Flag numeric factual statements carrying no page citation.
 
     Heuristic only: sentence splitting + unit regex. Badge copy should say
-    "may need review", never "hallucination" - LLM-as-judge belongs to the
-    Phoenix evals layer, not this cheap deterministic pass.
+    "may need review", never "hallucination" - LLM-as-judge belongs to a
+    dedicated evals layer, not this cheap deterministic pass.
     """
     report = ClaimReport()
     for claim in decompose_claims(answer_text):

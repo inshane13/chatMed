@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_engine import (
+from rag import (
     CHUNK_TYPE_TABLE,
     CHUNK_TYPE_TEXT,
     SECTION_ABSTRACT,

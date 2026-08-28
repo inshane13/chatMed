@@ -54,7 +54,8 @@ RUN groupadd -g 1001 chainlit && \
 
 # Copy system packages from builder (uv installs to system Python with --system flag)
 COPY --from=builder --chown=chainlit:chainlit /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=builder --chown=chainlit:chainlit /usr/local/bin /usr/local/bin
+COPY --from=builder --chown=chainlit:chainlit /usr/local/bin/python3 /usr/local/bin/python3
+COPY --from=builder --chown=chainlit:chainlit /usr/local/bin/python /usr/local/bin/python
 
 # Copy app code and ensure proper ownership
 COPY --chown=chainlit:chainlit . .

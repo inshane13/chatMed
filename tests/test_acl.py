@@ -2,7 +2,7 @@
 
 import pytest
 
-from rag_engine import Retriever
+from rag import Retriever
 from store import Store
 from tests.conftest import FakeIndex, _FakeRetriever, make_node
 

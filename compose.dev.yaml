@@ -48,39 +48,9 @@ services:
       retries: 3
       start_period: 10s
 
-  # ==========================================================================
-  # ARIZE PHOENIX - Observability & Tracing
-  # ==========================================================================
-  phoenix:
-    image: arizephoenix/phoenix:latest
-    container_name: phoenix_dev
-    ports:
-      - "6006:6006"  # UI and collector
-      - "4317:4317"  # OTLP gRPC
-      - "4318:4318"  # OTLP HTTP
-    volumes:
-      - phoenix_storage:/phoenix/storage
-    environment:
-      - PHOENIX_PORT=6006
-      - PHOENIX_HOST=0.0.0.0
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; s = socket.socket(); s.connect(('0.0.0.0', 6006)); s.close()"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-
 # ==========================================================================
 # VOLUMES (explicit names shared with compose.yaml)
 # ==========================================================================
 volumes:
   qdrant_storage:
-    name: chatmed_qdrant_storage
-    driver: local
-  phoenix_storage:
-    name: chatmed_phoenix_storage
-    driver: local
-  ollama_models:
-    name: chatmed_ollama_models
     driver: local

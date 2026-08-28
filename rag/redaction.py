@@ -79,7 +79,7 @@ def get_phi_analyzer():
     return _PRESIDIO_ANALYZER
 
 
-def _merge_spans(spans):
+def merge_spans(spans):
     """Merge overlapping entity spans, keeping the earliest span's label."""
     merged = []
     for start, end, label in sorted(spans):
@@ -94,7 +94,7 @@ def _merge_spans(spans):
 def redact_with_presidio(text: str, analyzer) -> str:
     """NER-based PHI redaction replacing each detected entity span."""
     results = analyzer.analyze(text=text, language="en")
-    spans = _merge_spans([(r.start, r.end, r.entity_type) for r in results])
+    spans = merge_spans([(r.start, r.end, r.entity_type) for r in results])
     # Replace right-to-left so earlier offsets stay valid.
     for start, end, label in sorted(spans, reverse=True):
         text = text[:start] + f"[REDACTED-{label}]" + text[end:]

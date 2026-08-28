@@ -19,7 +19,7 @@ import sys
 from typing import Any, Dict, List
 
 from observability import get_logger, setup_logging
-from rag_engine import SHARED_OWNER_ID, RAGConfig, RAGEngine
+from rag import SHARED_OWNER_ID, RAGConfig, RAGEngine
 
 setup_logging()
 logger = get_logger("index_pdfs")

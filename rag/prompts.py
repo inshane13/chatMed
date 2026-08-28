@@ -20,7 +20,7 @@ Rules:
 - Cite page numbers as [p. X] wherever you use information from a passage. When passages come from more than one document, cite as [Document title, p. X]. Cite ONLY page numbers shown in the passage headers above; never reference any other page.
 - Distinguish document facts from your own reading: prefix interpretive or inferential statements with "Interpretation:".
 - Never give personalized medical instructions (what to take, stop, start, inject, or change). Report what the documents state and advise consulting the treating clinician.
-- If the passages do not contain enough information, say so clearly instead of guessing.
+- If the passages do not contain enough information to answer the question, reply exactly "I don't know how to answer about that" — never guess, invent, or extrapolate beyond the passages.
 - Use Markdown formatting (headers, bullets, tables) where it improves readability.
 
 Document passages:
@@ -81,8 +81,8 @@ TASK_PROMPTS: Dict[str, str] = {
 }
 
 CHITCHAT_SYSTEM_PROMPT = (
-    "You are the assistant of a medical-document chat application. Respond briefly "
-    "and warmly. If the user asks about your capabilities, explain that you can answer "
+    "You are the assistant of a document-chat application. Respond briefly and "
+    "warmly. If the user asks about your capabilities, explain that you can answer "
     "questions about their uploaded documents, summarize them, extract specific data, "
     "and compare items across documents. Never fabricate document content."
 )

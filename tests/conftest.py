@@ -69,7 +69,7 @@ def _metadata_filters_init(self, filters=None, **kwargs):
 
 vs.MetadataFilter = type("MetadataFilter", (), {"__init__": _metadata_filter_init})
 vs.MetadataFilters = type("MetadataFilters", (), {"__init__": _metadata_filters_init})
-vs.FilterOperator = type("FilterOperator", (), {"NE": "ne", "IN": "in"})
+vs.FilterOperator = type("FilterOperator", (), {"NE": "ne", "IN": "in", "EQ": "=="})
 schema.Document = type(
     "Document", (), {"__init__": lambda self, **kwargs: self.__dict__.update(kwargs)}
 )
@@ -88,7 +88,7 @@ qvs.QdrantVectorStore = type("QdrantVectorStore", (), {"__init__": lambda self, 
 qdrant_client.QdrantClient = type("QdrantClient", (), {"__init__": lambda self, **k: None})
 qdrant_client.models = _make_module("qdrant_client.models")
 qdrant_client.models.PayloadSchemaType = type(
-    "PayloadSchemaType", (), {"KEYWORD": "keyword", "INTEGER": "integer"}
+    "PayloadSchemaType", (), {"KEYWORD": "keyword", "INTEGER": "integer", "BOOL": "bool"}
 )
 
 
@@ -139,7 +139,7 @@ from contextlib import nullcontext  # noqa: E402
 import pytest  # noqa: E402
 
 from observability import CircuitOpenError  # noqa: E402
-from rag_engine import Generator, RAGConfig, Retriever  # noqa: E402
+from rag import Generator, RAGConfig, Retriever  # noqa: E402
 
 
 def pass_breaker():

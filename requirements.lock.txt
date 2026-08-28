@@ -4,8 +4,6 @@ accelerate==1.14.0
     # via
     #   docling-ibm-models
     #   docling-slim
-aiofile==3.12.3
-    # via py-key-value-aio
 aiofiles==25.1.0
     # via chainlit
 aiohappyeyeballs==2.7.1
@@ -14,87 +12,40 @@ aiohttp==3.14.3
     # via
     #   llama-index-core
     #   traceloop-sdk
-aioitertools==0.13.0
-    # via arize-phoenix
 aiosignal==1.4.0
     # via aiohttp
 aiosqlite==0.22.1
-    # via
-    #   arize-phoenix
-    #   llama-index-core
-alembic==1.19.0
-    # via arize-phoenix
+    # via llama-index-core
 annotated-doc==0.0.5
     # via
     #   fastapi
     #   typer
 annotated-types==0.8.0
     # via pydantic
-anthropic==0.120.2
-    # via pydantic-ai-slim
 antlr4-python3-runtime==4.9.3
     # via omegaconf
 anyio==4.14.2
     # via
-    #   anthropic
     #   asyncer
-    #   google-genai
     #   httpx
-    #   httpx2
     #   mcp
-    #   openai
-    #   py-key-value-aio
-    #   pydantic-ai-slim
-    #   pydantic-graph
     #   sse-starlette
     #   starlette
     #   watchfiles
-arize-phoenix==19.17.0
-    # via chatmed (pyproject.toml)
-arize-phoenix-client==2.13.0
-    # via arize-phoenix
-arize-phoenix-evals==3.3.0
-    # via arize-phoenix
-arize-phoenix-otel==0.16.1
-    # via arize-phoenix
 asyncer==0.0.18
     # via chainlit
 attrs==26.1.0
     # via
     #   aiohttp
-    #   cyclopts
     #   jsonlines
     #   jsonschema
-    #   jsonschema-path
     #   referencing
-audioop-lts==0.2.2 ; python_full_version >= '3.13'
-    # via chainlit
-authlib==1.7.2
-    # via
-    #   arize-phoenix
-    #   fastmcp-slim
-banks==2.4.5
+banks==2.5.0
     # via llama-index-core
-bashkit==0.15.0
-    # via arize-phoenix
-beartype==0.22.9
-    # via py-key-value-aio
 beautifulsoup4==4.15.0
     # via docling-slim
-bidict==0.23.1
+bidict==0.24.1
     # via python-socketio
-boto3==1.43.64
-    # via pydantic-ai-slim
-botocore==1.43.64
-    # via
-    #   boto3
-    #   s3transfer
-cachetools==7.1.7
-    # via
-    #   arize-phoenix
-    #   py-key-value-aio
-caio==0.12.2
-    # via aiofile
 certifi==2026.7.22
     # via
     #   docling-slim
@@ -103,21 +54,21 @@ certifi==2026.7.22
     #   requests
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
-chainlit==2.11.1
+chainlit==2.12.0
     # via chatmed (pyproject.toml)
 charset-normalizer==2.1.1
     # via requests
 chevron==0.14.0
     # via literalai
-click==8.4.2
+click==8.5.0
     # via
     #   chainlit
     #   huggingface-hub
     #   nltk
+    #   python-oxmsg
     #   uvicorn
 colorama==0.4.6
     # via
-    #   click
     #   colorlog
     #   griffecli
     #   loguru
@@ -127,19 +78,10 @@ colorama==0.4.6
     #   typer
 colorlog==6.12.0
     # via rapidocr
-cross-web==0.7.0
-    # via strawberry-graphql
-cryptography==50.0.0
-    # via
-    #   authlib
-    #   google-auth
-    #   joserfc
-    #   pyjwt
-    #   secretstorage
+cryptography==50.0.1
+    # via pyjwt
 cuid==0.4
     # via traceloop-sdk
-cyclopts==4.22.5
-    # via fastmcp-slim
 dataclasses-json==0.6.7
     # via
     #   chainlit
@@ -159,54 +101,31 @@ dill==0.4.1
     # via multiprocess
 dirtyjson==1.0.8
     # via llama-index-core
-distro==1.9.0
-    # via
-    #   anthropic
-    #   google-genai
-    #   openai
-dnspython==2.8.0
-    # via email-validator
 doclang==0.7.3
     # via docling-core
-docling==2.118.0
+docling==2.123.0
     # via chatmed (pyproject.toml)
-docling-core==2.90.0
+docling-core==2.92.0
     # via
     #   docling-ibm-models
     #   docling-parse
     #   docling-slim
     #   llama-index-node-parser-docling
-docling-ibm-models==3.13.3
+docling-ibm-models==3.14.0
     # via docling-slim
-docling-parse==7.9.0
+docling-parse==7.16.0
     # via docling-slim
-docling-slim==2.118.0
+docling-slim==2.123.0
     # via docling
-docstring-parser==0.18.0
-    # via
-    #   anthropic
-    #   cyclopts
-email-validator==2.3.0
-    # via
-    #   arize-phoenix
-    #   pydantic
 et-xmlfile==2.0.0
     # via openpyxl
-exceptiongroup==1.3.1
-    # via fastmcp-slim
-faker==40.36.0
+faker==40.37.0
     # via polyfactory
 fastapi==0.141.1
-    # via
-    #   arize-phoenix
-    #   chainlit
+    # via chainlit
 fastembed==0.8.0
     # via chatmed (pyproject.toml)
-fastmcp-slim==3.4.5
-    # via
-    #   arize-phoenix
-    #   pydantic-ai-slim
-filelock==3.29.0
+filelock==3.32.3
     # via
     #   huggingface-hub
     #   torch
@@ -226,48 +145,33 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-fsspec==2026.4.0
+fsspec==2026.7.0
     # via
     #   huggingface-hub
     #   llama-index-core
     #   torch
-genai-prices==0.1.1
-    # via pydantic-ai-slim
-google-auth==2.56.2
-    # via google-genai
-google-genai==2.16.0
-    # via pydantic-ai-slim
-googleapis-common-protos==1.75.0
+googleapis-common-protos==1.75.2
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-graphql-core==3.2.11
-    # via strawberry-graphql
-greenlet==3.5.4
+greenlet==3.5.5
     # via sqlalchemy
-griffe==2.1.0
+griffe==2.2.0
     # via banks
-griffecli==2.1.0
+griffecli==2.2.0
     # via griffe
-griffelib==2.1.0
+griffelib==2.2.0
     # via
-    #   fastmcp-slim
     #   griffe
     #   griffecli
-    #   pydantic-ai-slim
-grpc-interceptor==0.15.4
-    # via arize-phoenix
 grpcio==1.83.0
     # via
-    #   arize-phoenix
-    #   grpc-interceptor
     #   llama-index-vector-stores-qdrant
     #   opentelemetry-exporter-otlp-proto-grpc
     #   qdrant-client
 h11==0.16.0
     # via
     #   httpcore
-    #   httpcore2
     #   uvicorn
     #   wsproto
 h2==4.4.1
@@ -278,32 +182,20 @@ hpack==4.2.0
     # via h2
 httpcore==1.0.9
     # via httpx
-httpcore2==2.3.0
-    # via httpx2
 httpx==0.28.1
     # via
     #   chatmed (pyproject.toml)
-    #   anthropic
-    #   arize-phoenix
-    #   arize-phoenix-client
     #   chainlit
     #   docling-slim
-    #   fastmcp-slim
-    #   google-genai
     #   huggingface-hub
     #   literalai
     #   llama-index-core
     #   mcp
     #   ollama
-    #   openai
-    #   pydantic-ai-slim
-    #   pydantic-graph
     #   qdrant-client
 httpx-sse==0.4.3
     # via mcp
-httpx2==2.3.0
-    # via genai-prices
-huggingface-hub==1.26.0
+huggingface-hub==1.29.0
     # via
     #   accelerate
     #   docling-ibm-models
@@ -316,79 +208,37 @@ hyperframe==6.1.0
 idna==3.4
     # via
     #   anyio
-    #   email-validator
     #   httpx
-    #   httpx2
     #   requests
     #   yarl
 inflection==0.5.1
     # via opentelemetry-instrumentation-llamaindex
 iniconfig==2.3.0
     # via pytest
-jaraco-classes==3.4.0
-    # via keyring
-jaraco-context==6.1.2
-    # via keyring
-jaraco-functools==4.6.0
-    # via keyring
-jeepney==0.9.0 ; sys_platform == 'linux'
-    # via
-    #   keyring
-    #   secretstorage
 jinja2==3.1.6
     # via
-    #   arize-phoenix
     #   banks
     #   torch
     #   traceloop-sdk
-jiter==0.16.0
-    # via
-    #   anthropic
-    #   openai
-jmespath==1.1.0
-    # via
-    #   arize-phoenix
-    #   boto3
-    #   botocore
 joblib==1.5.3
-    # via
-    #   nltk
-    #   scikit-learn
-joserfc==1.7.4
-    # via
-    #   arize-phoenix
-    #   authlib
-    #   fastmcp-slim
+    # via nltk
 jsonlines==4.0.0
     # via docling-ibm-models
-jsonpath-ng==1.8.0
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-evals
 jsonref==1.1.0
-    # via
-    #   docling-core
-    #   fastmcp-slim
+    # via docling-core
 jsonschema==4.26.0
     # via
-    #   arize-phoenix
     #   docling-core
     #   mcp
-jsonschema-path==0.5.0
-    # via fastmcp-slim
 jsonschema-specifications==2025.9.1
     # via jsonschema
-keyring==25.7.0
-    # via py-key-value-aio
 latex2mathml==3.81.0
     # via docling-core
 lazify==0.4.0
     # via chainlit
-ldap3==2.9.1
-    # via arize-phoenix
 literalai==0.1.201
     # via chainlit
-llama-index-core==0.14.23
+llama-index-core==0.14.24
     # via
     #   chatmed (pyproject.toml)
     #   llama-index-embeddings-ollama
@@ -403,45 +253,33 @@ llama-index-node-parser-docling==0.4.2
     # via chatmed (pyproject.toml)
 llama-index-postprocessor-flashrank-rerank==0.2.1
     # via chatmed (pyproject.toml)
-llama-index-vector-stores-qdrant==0.10.2
+llama-index-vector-stores-qdrant==0.10.3
     # via chatmed (pyproject.toml)
-llama-index-workflows==2.22.2
+llama-index-workflows==2.23.3
     # via llama-index-core
-logfire-api==4.39.0
-    # via pydantic-graph
 loguru==0.7.3
     # via fastembed
-lxml==6.1.1
+lxml==6.1.2
     # via
     #   doclang
     #   python-docx
     #   python-pptx
-mail-parser==4.5.0
+mail-parser==4.6.4
     # via docling-slim
-mako==1.4.1
-    # via alembic
 markdown-it-py==4.2.0
     # via rich
-marko==2.2.3
+marko==2.2.4
     # via docling-slim
 markupsafe==3.0.3
-    # via
-    #   jinja2
-    #   mako
+    # via jinja2
 marshmallow==3.26.2
     # via dataclasses-json
-mcp==1.29.0
-    # via
-    #   chainlit
-    #   fastmcp-slim
+mcp==1.29.1
+    # via chainlit
 mdurl==0.1.2
     # via markdown-it-py
-mmh3==5.2.1
+mmh3==5.3.0
     # via fastembed
-more-itertools==11.1.0
-    # via
-    #   jaraco-classes
-    #   jaraco-functools
 mpire==2.10.2
     # via semchunk
 mpmath==1.3.0
@@ -454,8 +292,6 @@ multiprocess==0.70.19
     # via mpire
 mypy-extensions==1.0.0
     # via typing-inspect
-narwhals==2.24.0
-    # via scikit-learn
 nest-asyncio==1.6.0
     # via
     #   chainlit
@@ -464,12 +300,11 @@ networkx==3.6.1
     # via
     #   llama-index-core
     #   torch
-nltk==3.10.1
+nltk==3.10.3
     # via llama-index-core
-numpy==2.4.4
+numpy==2.5.2
     # via
     #   accelerate
-    #   arize-phoenix
     #   docling-ibm-models
     #   docling-slim
     #   fastembed
@@ -481,55 +316,26 @@ numpy==2.4.4
     #   qdrant-client
     #   rapidocr
     #   safetensors
-    #   scikit-learn
     #   scipy
     #   shapely
     #   torchvision
     #   transformers
+olefile==0.47
+    # via python-oxmsg
 ollama==0.6.2
     # via llama-index-embeddings-ollama
 omegaconf==2.3.1
     # via rapidocr
-onnxruntime==1.28.0
+onnxruntime==1.29.0
     # via
     #   fastembed
     #   flashrank
-openai==2.53.0
-    # via pydantic-ai-slim
-openapi-pydantic==0.5.1
-    # via fastmcp-slim
 opencv-python==5.0.0.93
     # via rapidocr
-openinference-instrumentation==0.1.56
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-evals
-    #   arize-phoenix-otel
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
-openinference-instrumentation-llama-index==4.4.4
-    # via chatmed (pyproject.toml)
-openinference-instrumentation-openai==0.1.53
-    # via arize-phoenix
-openinference-semantic-conventions==0.1.31
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-evals
-    #   arize-phoenix-otel
-    #   openinference-instrumentation
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
 openpyxl==3.1.5
     # via docling-slim
 opentelemetry-api==1.44.0
     # via
-    #   arize-phoenix-evals
-    #   fastmcp-slim
-    #   openinference-instrumentation
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-instrumentation
@@ -573,30 +379,17 @@ opentelemetry-api==1.44.0
     #   opentelemetry-instrumentation-writer
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-    #   pydantic-ai-slim
     #   traceloop-sdk
-opentelemetry-exporter-otlp==1.44.0
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-otel
 opentelemetry-exporter-otlp-proto-common==1.44.0
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
 opentelemetry-exporter-otlp-proto-grpc==1.44.0
-    # via
-    #   chatmed (pyproject.toml)
-    #   opentelemetry-exporter-otlp
-    #   traceloop-sdk
+    # via traceloop-sdk
 opentelemetry-exporter-otlp-proto-http==1.44.0
-    # via
-    #   opentelemetry-exporter-otlp
-    #   traceloop-sdk
+    # via traceloop-sdk
 opentelemetry-instrumentation==0.65b0
     # via
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
     #   opentelemetry-instrumentation-agno
     #   opentelemetry-instrumentation-alephalpha
     #   opentelemetry-instrumentation-anthropic
@@ -635,105 +428,95 @@ opentelemetry-instrumentation==0.65b0
     #   opentelemetry-instrumentation-watsonx
     #   opentelemetry-instrumentation-weaviate
     #   opentelemetry-instrumentation-writer
-opentelemetry-instrumentation-agno==0.62.1
+opentelemetry-instrumentation-agno==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-alephalpha==0.62.1
+opentelemetry-instrumentation-alephalpha==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-anthropic==0.62.1
+opentelemetry-instrumentation-anthropic==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-bedrock==0.62.1
+opentelemetry-instrumentation-bedrock==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-chromadb==0.62.1
+opentelemetry-instrumentation-chromadb==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-cohere==0.62.1
+opentelemetry-instrumentation-cohere==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-crewai==0.62.1
+opentelemetry-instrumentation-crewai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-google-generativeai==0.62.1
+opentelemetry-instrumentation-google-generativeai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-groq==0.62.1
+opentelemetry-instrumentation-groq==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-haystack==0.62.1
+opentelemetry-instrumentation-haystack==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-lancedb==0.62.1
+opentelemetry-instrumentation-lancedb==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-langchain==0.62.1
+opentelemetry-instrumentation-langchain==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-litellm==0.1.0
+opentelemetry-instrumentation-litellm==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-llamaindex==0.62.1
+opentelemetry-instrumentation-llamaindex==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-logging==0.65b0
     # via traceloop-sdk
-opentelemetry-instrumentation-marqo==0.62.1
+opentelemetry-instrumentation-marqo==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-mcp==0.62.1
+opentelemetry-instrumentation-mcp==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-milvus==0.60.0
     # via traceloop-sdk
-opentelemetry-instrumentation-mistralai==0.62.1
+opentelemetry-instrumentation-mistralai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-ollama==0.62.1
+opentelemetry-instrumentation-ollama==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-openai==0.62.1
+opentelemetry-instrumentation-openai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-openai-agents==0.62.1
+opentelemetry-instrumentation-openai-agents==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-pinecone==0.60.0
     # via traceloop-sdk
-opentelemetry-instrumentation-qdrant==0.62.1
+opentelemetry-instrumentation-qdrant==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-redis==0.65b0
     # via traceloop-sdk
-opentelemetry-instrumentation-replicate==0.62.1
+opentelemetry-instrumentation-replicate==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-requests==0.65b0
     # via traceloop-sdk
-opentelemetry-instrumentation-sagemaker==0.62.1
+opentelemetry-instrumentation-sagemaker==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-sqlalchemy==0.65b0
     # via traceloop-sdk
 opentelemetry-instrumentation-threading==0.65b0
     # via traceloop-sdk
-opentelemetry-instrumentation-together==0.62.1
+opentelemetry-instrumentation-together==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-transformers==0.62.1
+opentelemetry-instrumentation-transformers==0.62.3
     # via traceloop-sdk
 opentelemetry-instrumentation-urllib3==0.65b0
     # via traceloop-sdk
-opentelemetry-instrumentation-vertexai==0.62.1
+opentelemetry-instrumentation-vertexai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-voyageai==0.62.1
+opentelemetry-instrumentation-voyageai==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-watsonx==0.62.1
+opentelemetry-instrumentation-watsonx==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-weaviate==0.62.1
+opentelemetry-instrumentation-weaviate==0.62.3
     # via traceloop-sdk
-opentelemetry-instrumentation-writer==0.62.1
+opentelemetry-instrumentation-writer==0.62.3
     # via traceloop-sdk
 opentelemetry-proto==1.44.0
     # via
-    #   arize-phoenix
-    #   arize-phoenix-otel
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
 opentelemetry-sdk==1.44.0
     # via
-    #   chatmed (pyproject.toml)
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-otel
-    #   openinference-instrumentation
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-semantic-conventions-ai
     #   traceloop-sdk
 opentelemetry-semantic-conventions==0.65b0
     # via
-    #   arize-phoenix-otel
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-agno
     #   opentelemetry-instrumentation-alephalpha
@@ -813,13 +596,10 @@ opentelemetry-util-http==0.65b0
     # via
     #   opentelemetry-instrumentation-requests
     #   opentelemetry-instrumentation-urllib3
-orjson==3.11.9
-    # via arize-phoenix
 packaging==24.1
     # via
     #   accelerate
     #   chainlit
-    #   fastmcp-slim
     #   huggingface-hub
     #   literalai
     #   marshmallow
@@ -827,16 +607,10 @@ packaging==24.1
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-sqlalchemy
     #   pytest
-    #   strawberry-graphql
     #   transformers
 pandas==3.0.5
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-evals
-    #   docling-core
-pathable==0.6.0
-    # via jsonschema-path
-pillow==12.2.0
+    # via docling-core
+pillow==12.3.0
     # via
     #   docling-core
     #   docling-ibm-models
@@ -847,10 +621,9 @@ pillow==12.2.0
     #   python-pptx
     #   rapidocr
     #   torchvision
-platformdirs==4.11.0
+platformdirs==4.11.4
     # via
     #   banks
-    #   fastmcp-slim
     #   llama-index-core
 pluggy==1.6.0
     # via
@@ -860,38 +633,20 @@ polyfactory==3.3.0
     # via docling-slim
 portalocker==2.10.1
     # via qdrant-client
-prometheus-client==0.26.0
-    # via
-    #   chatmed (pyproject.toml)
-    #   arize-phoenix
 propcache==0.5.2
     # via
     #   aiohttp
     #   yarl
-protobuf==7.35.1
+protobuf==7.36.0
     # via
     #   googleapis-common-protos
     #   onnxruntime
     #   opentelemetry-proto
     #   qdrant-client
 psutil==7.2.2
-    # via
-    #   accelerate
-    #   arize-phoenix
-py-key-value-aio==0.4.5
-    # via fastmcp-slim
+    # via accelerate
 py-rust-stemmers==0.1.8
     # via fastembed
-pyarrow==25.0.0
-    # via arize-phoenix
-pyasn1==0.6.4
-    # via
-    #   ldap3
-    #   pyasn1-modules
-pyasn1-modules==0.4.2
-    # via google-auth
-pybreaker==1.4.1
-    # via chatmed (pyproject.toml)
 pyclipper==1.4.0
     # via rapidocr
 pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
@@ -899,9 +654,6 @@ pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementatio
 pydantic==2.13.4
     # via
     #   chatmed (pyproject.toml)
-    #   anthropic
-    #   arize-phoenix
-    #   arize-phoenix-evals
     #   banks
     #   chainlit
     #   docling-core
@@ -909,89 +661,61 @@ pydantic==2.13.4
     #   docling-parse
     #   docling-slim
     #   fastapi
-    #   fastmcp-slim
-    #   genai-prices
-    #   google-genai
     #   literalai
     #   llama-index-core
     #   llama-index-instrumentation
     #   llama-index-workflows
     #   mcp
     #   ollama
-    #   openai
-    #   openapi-pydantic
-    #   pydantic-ai-slim
-    #   pydantic-graph
     #   pydantic-settings
     #   qdrant-client
     #   traceloop-sdk
-pydantic-ai-slim==2.24.0
-    # via arize-phoenix
 pydantic-core==2.46.4
     # via pydantic
-pydantic-graph==2.24.0
-    # via pydantic-ai-slim
-pydantic-monty==0.0.19
-    # via arize-phoenix
-pydantic-monty-runtime==0.0.19
-    # via pydantic-monty
-pydantic-settings==2.14.2
+pydantic-settings==2.15.0
     # via
     #   chainlit
     #   docling-core
     #   docling-slim
-    #   fastmcp-slim
     #   mcp
-pygments==2.20.0
+pygments==2.21.0
     # via
     #   mpire
     #   pytest
     #   rich
-    #   rich-rst
 pyjwt==2.13.0
     # via
     #   chainlit
     #   mcp
 pylatexenc==2.11
     # via docling-slim
-pypdfium2==5.12.1
+pypdfium2==5.13.0
     # via docling-slim
-pyperclip==1.11.0
-    # via fastmcp-slim
-pystache==0.6.8
-    # via
-    #   arize-phoenix
-    #   arize-phoenix-evals
 pytest==9.1.1
     # via pytest-asyncio
 pytest-asyncio==1.4.0
     # via llama-index-embeddings-ollama
 python-dateutil==2.9.0.post0
-    # via
-    #   arize-phoenix
-    #   botocore
-    #   pandas
-    #   strawberry-graphql
+    # via pandas
 python-docx==1.2.0
     # via docling-slim
-python-dotenv==1.2.2
+python-dotenv==1.2.3
     # via
     #   chatmed (pyproject.toml)
     #   chainlit
     #   docling-slim
-    #   fastmcp-slim
     #   pydantic-settings
-python-engineio==4.13.4
+python-engineio==4.13.5
     # via python-socketio
 python-multipart==0.0.32
     # via
-    #   arize-phoenix
     #   chainlit
-    #   fastmcp-slim
     #   mcp
+python-oxmsg==0.0.2
+    # via docling-slim
 python-pptx==1.0.2
     # via docling-slim
-python-socketio==5.16.3
+python-socketio==5.16.4
     # via chainlit
 pywin32==312 ; sys_platform == 'win32'
     # via
@@ -999,16 +723,11 @@ pywin32==312 ; sys_platform == 'win32'
     #   mcp
     #   mpire
     #   portalocker
-pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
-    # via keyring
 pyyaml==6.0.3
     # via
     #   accelerate
-    #   arize-phoenix
     #   docling-core
-    #   fastmcp-slim
     #   huggingface-hub
-    #   jsonschema-path
     #   llama-index-core
     #   omegaconf
     #   rapidocr
@@ -1022,7 +741,6 @@ rapidocr==3.9.2
 referencing==0.37.0
     # via
     #   jsonschema
-    #   jsonschema-path
     #   jsonschema-specifications
 regex==2026.7.19
     # via
@@ -1034,21 +752,14 @@ requests==2.34.2
     #   docling-slim
     #   fastembed
     #   flashrank
-    #   google-auth
-    #   google-genai
     #   llama-index-core
     #   opentelemetry-exporter-otlp-proto-http
     #   rapidocr
     #   tiktoken
 rich==15.0.0
     # via
-    #   cyclopts
     #   docling-slim
-    #   fastmcp-slim
-    #   rich-rst
     #   typer
-rich-rst==2.1.0
-    # via cyclopts
 rpds-py==2026.6.3
     # via
     #   jsonschema
@@ -1057,25 +768,16 @@ rtree==1.4.1
     # via
     #   docling-ibm-models
     #   docling-slim
-s3transfer==0.19.2
-    # via boto3
 safetensors==0.8.0
     # via
     #   accelerate
     #   docling-ibm-models
     #   transformers
-scikit-learn==1.9.0
-    # via arize-phoenix
-scipy==1.18.0
-    # via
-    #   arize-phoenix
-    #   docling-slim
-    #   scikit-learn
-secretstorage==3.5.0 ; sys_platform == 'linux'
-    # via keyring
+scipy==1.18.1
+    # via docling-slim
 semchunk==3.2.5
     # via docling-core
-setuptools==83.0.0
+setuptools==84.0.0
     # via
     #   llama-index-core
     #   torch
@@ -1090,37 +792,19 @@ six==1.17.0
     #   python-dateutil
     #   rapidocr
 sniffio==1.3.1
-    # via
-    #   anthropic
-    #   asyncer
-    #   google-genai
-    #   openai
-soupsieve==2.9.1
+    # via asyncer
+soupsieve==2.9.2
     # via beautifulsoup4
-sqlalchemy==2.0.51
-    # via
-    #   alembic
-    #   arize-phoenix
-    #   llama-index-core
-sqlean-py==3.49.1 ; sys_platform == 'win32'
-    # via arize-phoenix
-sqlean-py==3.50.4.5 ; sys_platform != 'win32'
-    # via arize-phoenix
-sse-starlette==3.4.6
+sqlalchemy==2.0.52
+    # via llama-index-core
+sse-starlette==3.4.8
     # via mcp
-starlette==1.3.1
+starlette==1.6.0
     # via
-    #   arize-phoenix
     #   chainlit
     #   fastapi
-    #   fastmcp-slim
     #   mcp
-    #   pydantic-ai-slim
     #   sse-starlette
-strawberry-graphql==0.320.4
-    # via arize-phoenix
-structlog==26.1.0
-    # via chatmed (pyproject.toml)
 sympy==1.14.0
     # via torch
 syncer==2.0.3
@@ -1129,15 +813,10 @@ tabulate==0.10.0
     # via docling-core
 tenacity==9.1.4
     # via
-    #   google-genai
     #   llama-index-core
     #   traceloop-sdk
-threadpoolctl==3.6.0
-    # via scikit-learn
-tiktoken==0.13.0
-    # via
-    #   llama-index-core
-    #   pydantic-ai-slim
+tiktoken==0.14.0
+    # via llama-index-core
 tinytag==2.3.0
     # via llama-index-core
 tokenizers==0.22.2
@@ -1171,9 +850,6 @@ torchvision==0.28.0+cpu ; sys_platform != 'darwin'
     #   docling-slim
 tqdm==4.66.5
     # via
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-evals
     #   docling-ibm-models
     #   docling-slim
     #   fastembed
@@ -1182,11 +858,10 @@ tqdm==4.66.5
     #   llama-index-core
     #   mpire
     #   nltk
-    #   openai
     #   rapidocr
     #   semchunk
     #   transformers
-traceloop-sdk==0.62.1
+traceloop-sdk==0.62.3
     # via literalai
 transformers==5.8.1
     # via
@@ -1202,60 +877,41 @@ tree-sitter-python==0.25.0
     # via docling-core
 tree-sitter-typescript==0.23.2
     # via docling-core
-truststore==0.10.4
-    # via
-    #   httpcore2
-    #   httpx2
 typer==0.26.8
     # via
     #   doclang
     #   docling-core
     #   docling-slim
     #   transformers
-typing-extensions==4.15.0
+typing-extensions==4.16.0
     # via
     #   aiohttp
     #   aiosignal
-    #   alembic
-    #   anthropic
     #   anyio
-    #   arize-phoenix
-    #   arize-phoenix-client
-    #   arize-phoenix-evals
-    #   arize-phoenix-otel
     #   asyncer
     #   beautifulsoup4
-    #   cross-web
     #   docling-core
-    #   exceptiongroup
     #   fastapi
-    #   fastmcp-slim
-    #   google-genai
     #   grpcio
     #   huggingface-hub
     #   llama-index-core
     #   llama-index-workflows
     #   mcp
-    #   openai
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
     #   polyfactory
-    #   py-key-value-aio
     #   pydantic
     #   pydantic-core
-    #   pydantic-monty
     #   pytest-asyncio
     #   python-docx
+    #   python-oxmsg
     #   python-pptx
     #   referencing
     #   sqlalchemy
     #   starlette
-    #   strawberry-graphql
     #   torch
     #   typing-inspect
     #   typing-inspection
@@ -1263,51 +919,34 @@ typing-inspect==0.9.0
     # via
     #   dataclasses-json
     #   llama-index-core
-typing-inspection==0.4.2
+typing-inspection==0.4.4
     # via
     #   fastapi
     #   mcp
     #   pydantic
-    #   pydantic-ai-slim
-    #   pydantic-graph
     #   pydantic-settings
 tzdata==2026.3 ; sys_platform == 'emscripten' or sys_platform == 'win32'
     # via
     #   faker
     #   pandas
-uncalled-for==0.3.2
-    # via fastmcp-slim
 urllib3==2.7.0
     # via
-    #   botocore
     #   qdrant-client
     #   requests
-uvicorn==0.52.1
+uvicorn==0.52.4
     # via
-    #   arize-phoenix
     #   chainlit
-    #   fastmcp-slim
     #   mcp
 watchfiles==1.2.0
-    # via
-    #   chainlit
-    #   fastmcp-slim
+    # via chainlit
 websockets==16.1.1
-    # via
-    #   docling-slim
-    #   fastmcp-slim
-    #   google-genai
+    # via docling-slim
 win32-setctime==1.2.0 ; sys_platform == 'win32'
     # via loguru
 wrapt==2.3.0
     # via
-    #   arize-phoenix
-    #   arize-phoenix-otel
     #   deprecated
     #   llama-index-core
-    #   openinference-instrumentation
-    #   openinference-instrumentation-llama-index
-    #   openinference-instrumentation-openai
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-sqlalchemy

@@ -28,7 +28,7 @@ from evals.metrics import (
     mrr,
     recall_at_k,
 )
-from rag_engine import TASK_QA, RAGConfig, RAGEngine, is_low_confidence
+from rag import TASK_QA, RAGConfig, RAGEngine, is_low_confidence
 
 BASE_DIR = Path(__file__).resolve().parent
 RECALL_K = 5  # fixed retrieval depth for Recall@K

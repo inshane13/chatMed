@@ -10,7 +10,7 @@ import types
 
 import pytest
 
-from rag_engine import (
+from rag import (
     OWNER_ID_KEY,
     SHARED_OWNER_ID,
     Ingestor,

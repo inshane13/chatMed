@@ -4,6 +4,8 @@ import asyncio
 import inspect
 import json
 import re
+import time
+from collections import OrderedDict
 from contextlib import aclosing
 from typing import Any, AsyncGenerator, Callable, Dict, List, NamedTuple, Optional
 
@@ -91,10 +93,25 @@ class Generator:
         self._router_semaphore = asyncio.Semaphore(8)
         self._breaker = get_circuit_breaker("generation")
         self._streamer = streamer or self._raw_stream
+        self._llm_client = None  # lazily resolved provider client
+        # Router LLM result cache: avoids repeated HTTP calls for the same query.
+        # Bounded at 128 entries with 5-minute TTL.
+        self._router_cache: OrderedDict = OrderedDict()
+        self._router_cache_ttl: Dict[str, float] = {}
+        self._ROUTER_CACHE_MAX = 128
+        self._ROUTER_CACHE_TTL = 300.0
         logger.info(
             f"Generator initialized with model: {config.llm_model} (num_ctx={config.num_ctx}, "
             f"router_mode={config.router_mode}, safety_router={config.safety_router})"
         )
+
+    def _client(self):
+        """Resolve the provider LLM client once per generator instance."""
+        if self._llm_client is None:
+            from rag.llm import client_for
+
+            self._llm_client = client_for(self.config)
+        return self._llm_client
 
     @staticmethod
     def _format_context(nodes: List) -> str:
@@ -213,12 +230,16 @@ class Generator:
         }
         try:
             async with self._router_semaphore:
-                async with httpx.AsyncClient(timeout=5.0) as client:
-                    response = await client.post(
-                        f"{self.config.ollama_base_url}/api/chat", json=payload
-                    )
-                    response.raise_for_status()
-                    content = (response.json().get("message") or {}).get("content", "")
+                if self.config.openai_configured:
+                    reply = await self._client().complete(payload)
+                    content = (reply.get("message") or {}).get("content", "")
+                else:
+                    async with httpx.AsyncClient(timeout=5.0) as client:
+                        response = await client.post(
+                            f"{self.config.ollama_base_url}/api/chat", json=payload
+                        )
+                        response.raise_for_status()
+                        content = (response.json().get("message") or {}).get("content", "")
         except Exception as e:
             logger.warning(f"LLM router call failed ({e}); falling back to rule-based routing")
             return None
@@ -229,12 +250,33 @@ class Generator:
         return label if label in KNOWN_TASKS else None
 
     async def route_task(self, query: str) -> tuple:
-        """Resolve (task, source) where source is one of 'rules', 'llm', 'default'."""
+        """Resolve (task, source) where source is one of 'rules', 'llm', 'default'.
+
+        Results are cached for 5 minutes to avoid repeated LLM classification
+        calls for the same query pattern.
+        """
         rules_task = self.route_task_rules(query)
         if self.config.router_mode == "rules":
             return rules_task, "rules"
+
+        # Check router cache (keyed on normalized query)
+        cache_key = query.strip().lower()[:200]
+        now = time.monotonic()
+        if cache_key in self._router_cache:
+            cached_task, cached_ts = self._router_cache[cache_key]
+            if now - cached_ts < self._ROUTER_CACHE_TTL:
+                self._router_cache.move_to_end(cache_key)
+                return cached_task, "llm_cache"
+            del self._router_cache[cache_key]
+            self._router_cache_ttl.pop(cache_key, None)
+
         llm_task = await self._classify_query_llm(query)
         if llm_task is not None:
+            # Store in cache with timestamp
+            self._router_cache[cache_key] = (llm_task, now)
+            self._router_cache_ttl[cache_key] = now
+            if len(self._router_cache) > self._ROUTER_CACHE_MAX:
+                self._router_cache.popitem(last=False)
             return llm_task, "llm"
         return rules_task, "rules"
 
@@ -425,11 +467,16 @@ class Generator:
                 await asyncio.sleep(self.config.ollama_retry_backoff)
 
     async def _raw_stream(self, payload: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
-        """Stream NDJSON lines from ``POST /api/chat`` on the Ollama server.
+        """Stream canonical events from the configured provider.
 
-        The read timeout is disabled (the caller's ``asyncio.timeout`` bounds
-        the whole stream) so a slow-but-alive model is never cut off early.
+        ``openai_configured`` routes to the OpenAI-compatible client
+        (SSE on /chat/completions); otherwise NDJSON lines from ``POST
+        /api/chat`` on the Ollama server are streamed directly.
         """
+        if self.config.openai_configured:
+            async for event in self._client().stream_chat(payload):
+                yield event
+            return
         timeout = httpx.Timeout(10.0, read=None)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(

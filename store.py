@@ -59,9 +59,13 @@ CREATE TABLE IF NOT EXISTS documents (
     sha256 TEXT UNIQUE,
     doc_type TEXT,
     chunks INTEGER NOT NULL DEFAULT 0,
+    relevance TEXT NOT NULL DEFAULT 'unknown',
+    thread_id TEXT,
+    deleted_at TEXT,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id);
+CREATE INDEX IF NOT EXISTS idx_documents_thread ON documents(thread_id);
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     user_id TEXT,
@@ -93,7 +97,8 @@ CREATE TABLE IF NOT EXISTS threads (
     name TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    metadata_json TEXT
+    metadata_json TEXT,
+    deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_identifier, updated_at DESC);
 CREATE TABLE IF NOT EXISTS steps (
@@ -118,7 +123,8 @@ CREATE TABLE IF NOT EXISTS thread_elements (
     path TEXT,
     url TEXT,
     display TEXT,
-    for_id TEXT
+    for_id TEXT,
+    chainlit_key TEXT
 );
 CREATE TABLE IF NOT EXISTS feedbacks (
     id TEXT PRIMARY KEY,
@@ -169,6 +175,38 @@ class Store:
                 if ucols and "identifier" not in ucols:
                     self._conn.execute(
                         "ALTER TABLE users ADD COLUMN identifier TEXT"
+                    )
+                dcols = {
+                    row[1]
+                    for row in self._conn.execute("PRAGMA table_info(documents)")
+                }
+                if dcols and "relevance" not in dcols:
+                    self._conn.execute(
+                        "ALTER TABLE documents ADD COLUMN relevance TEXT NOT NULL DEFAULT 'unknown'"
+                    )
+                if dcols and "thread_id" not in dcols:
+                    self._conn.execute(
+                        "ALTER TABLE documents ADD COLUMN thread_id TEXT"
+                    )
+                if dcols and "deleted_at" not in dcols:
+                    self._conn.execute(
+                        "ALTER TABLE documents ADD COLUMN deleted_at TEXT"
+                    )
+                tcols = {
+                    row[1]
+                    for row in self._conn.execute("PRAGMA table_info(threads)")
+                }
+                if tcols and "deleted_at" not in tcols:
+                    self._conn.execute(
+                        "ALTER TABLE threads ADD COLUMN deleted_at TEXT"
+                    )
+                ecols = {
+                    row[1]
+                    for row in self._conn.execute("PRAGMA table_info(thread_elements)")
+                }
+                if ecols and "chainlit_key" not in ecols:
+                    self._conn.execute(
+                        "ALTER TABLE thread_elements ADD COLUMN chainlit_key TEXT"
                     )
         except Exception as e:
             logger.warning(f"schema migration skipped ({e}); continuing")
@@ -222,13 +260,13 @@ class Store:
         now = _now()
         return self._write(
             """
-            INSERT INTO users (id, email, name, provider, first_seen, last_seen)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO users (id, identifier, email, name, provider, first_seen, last_seen)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
-                email=excluded.email, name=excluded.name,
+                identifier=excluded.identifier, email=excluded.email, name=excluded.name,
                 provider=excluded.provider, last_seen=excluded.last_seen
             """,
-            (user_id, email, name, provider, now, now),
+            (user_id, user_id, email, name, provider, now, now),
         )
 
     # -- sessions ------------------------------------------------------------
@@ -256,23 +294,118 @@ class Store:
         sha256: Optional[str] = None,
         doc_type: Optional[str] = None,
         chunks: int = 0,
+        relevance: str = "unknown",
+        thread_id: Optional[str] = None,
     ) -> bool:
         return self._write(
             """
             INSERT INTO documents
-                (doc_id, owner_id, filename, stored_path, sha256, doc_type, chunks, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (doc_id, owner_id, filename, stored_path, sha256, doc_type,
+                 chunks, relevance, thread_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(doc_id) DO UPDATE SET
                 owner_id=excluded.owner_id, filename=excluded.filename,
                 stored_path=excluded.stored_path, sha256=excluded.sha256,
-                doc_type=excluded.doc_type, chunks=excluded.chunks
+                doc_type=excluded.doc_type, chunks=excluded.chunks,
+                relevance=excluded.relevance,
+                thread_id=COALESCE(excluded.thread_id, documents.thread_id),
+                deleted_at=NULL
             """,
-            (doc_id, owner_id, filename, stored_path, sha256, doc_type, chunks, _now()),
+            (
+                doc_id, owner_id, filename, stored_path, sha256, doc_type,
+                chunks, relevance, thread_id, _now(),
+            ),
         )
 
     def get_document(self, doc_id: str) -> Optional[Dict[str, Any]]:
         rows = self._query("SELECT * FROM documents WHERE doc_id = ?", (doc_id,))
         return self._as_dict(rows[0] if rows else None)
+
+    def document_relevance(self, doc_id: str) -> str:
+        """Stored medical-relevance verdict for a document (best-effort)."""
+        row = self._query(
+            "SELECT relevance FROM documents WHERE doc_id = ?", (doc_id,)
+        )
+        return (row[0]["relevance"] if row else "unknown")
+
+    def document_owner(self, doc_id: str) -> Optional[str]:
+        """Resolve the owner_id a document belongs to (or None)."""
+        row = self._query(
+            "SELECT owner_id FROM documents WHERE doc_id = ?", (doc_id,)
+        )
+        return (row[0]["owner_id"] if row else None)
+
+    def document_thread(self, doc_id: str) -> Optional[str]:
+        row = self._query(
+            "SELECT thread_id FROM documents WHERE doc_id = ?", (doc_id,)
+        )
+        return (row[0]["thread_id"] if row and row[0]["thread_id"] else None)
+
+    def documents_for_thread(self, thread_id: str) -> List[str]:
+        """doc_ids registered to a thread (used for delete cascades)."""
+        rows = self._query(
+            "SELECT doc_id FROM documents WHERE thread_id = ?", (thread_id,)
+        )
+        return [r["doc_id"] for r in rows]
+
+    # -- document library / soft delete -------------------------------
+
+    def list_documents(
+        self, owner_id: str, include_deleted: bool = False
+    ) -> List[Dict[str, Any]]:
+        """Documents owned by ``owner_id`` (optionally including soft-deleted).
+
+        Ordered newest-first so the library panel mirrors upload order.
+        """
+        sql = "SELECT * FROM documents WHERE owner_id = ?"
+        params: list = [owner_id]
+        if not include_deleted:
+            sql += " AND deleted_at IS NULL"
+        sql += " ORDER BY created_at DESC, doc_id"
+        rows = self._query(sql, tuple(params))
+        return [dict(r) for r in rows]
+
+    def soft_delete_document(self, doc_id: str) -> bool:
+        return self._write(
+            "UPDATE documents SET deleted_at = ? WHERE doc_id = ?",
+            (_now(), doc_id),
+        )
+
+    def restore_document(self, doc_id: str) -> bool:
+        return self._write(
+            "UPDATE documents SET deleted_at = NULL WHERE doc_id = ?", (doc_id,)
+        )
+
+    def rename_document(self, doc_id: str, new_name: str) -> bool:
+        return self._write(
+            "UPDATE documents SET filename = ? WHERE doc_id = ?",
+            (new_name, doc_id),
+        )
+
+    def deleted_doc_ids(self) -> List[str]:
+        """Every soft-deleted doc_id, regardless of owner (resume/list filtering)."""
+        rows = self._query("SELECT doc_id FROM documents WHERE deleted_at IS NOT NULL")
+        return [r["doc_id"] for r in rows]
+
+    def list_deleted_threads(self, user_identifier: str) -> List[Dict[str, Any]]:
+        """Soft-deleted threads (sidebar "deleted chats" section)."""
+        rows = self._query(
+            "SELECT id, name, updated_at FROM threads "
+            "WHERE user_identifier = ? AND deleted_at IS NOT NULL "
+            "ORDER BY updated_at DESC",
+            (user_identifier,),
+        )
+        return [dict(r) for r in rows]
+
+    def soft_delete_thread(self, thread_id: str) -> bool:
+        return self._write(
+            "UPDATE threads SET deleted_at = ? WHERE id = ?", (_now(), thread_id)
+        )
+
+    def restore_thread(self, thread_id: str) -> bool:
+        return self._write(
+            "UPDATE threads SET deleted_at = NULL WHERE id = ?", (thread_id,)
+        )
 
     # -- document ACL (sharing between specific users) -----------------------
 
@@ -387,6 +520,40 @@ class Store:
                 self._conn.close()
         except Exception:
             pass
+
+    def migrate_thread_identifiers(self) -> int:
+        """One-time: convert UUID-hex user_identifier to email-based values.
+
+        Legacy threads stored the UUID hex from ``PersistedUser.id`` as
+        ``user_identifier``.  Chainlit's ``is_thread_author`` compares the
+        JWT email, so these threads became un-deletable.  This migration
+        resolves each UUID to its email via the ``users`` table.
+        """
+        try:
+            with self._lock:
+                with self._conn:
+                    rows = self._conn.execute(
+                        "SELECT t.id, t.user_identifier FROM threads t "
+                        "WHERE t.user_identifier NOT LIKE '%:%'"
+                    ).fetchall()
+                    updated = 0
+                    for row in rows:
+                        uid = row["user_identifier"]
+                        if not uid:
+                            continue
+                        user_row = self._conn.execute(
+                            "SELECT identifier FROM users WHERE id = ?", (uid,)
+                        ).fetchone()
+                        if user_row:
+                            self._conn.execute(
+                                "UPDATE threads SET user_identifier = ? WHERE id = ?",
+                                (user_row["identifier"], row["id"]),
+                            )
+                            updated += 1
+                    return updated
+        except Exception as e:
+            logger.debug(f"Thread identifier migration skipped ({e})")
+            return 0
 
 
 # ---------------------------------------------------------------------------

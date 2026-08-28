@@ -3,7 +3,7 @@
 import os
 import threading
 from collections import OrderedDict
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from llama_index.core import StorageContext, VectorStoreIndex
 from llama_index.core.vector_stores import (
@@ -12,7 +12,6 @@ from llama_index.core.vector_stores import (
     MetadataFilters,
 )
 from llama_index.core.vector_stores.types import VectorStoreQueryMode
-from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.postprocessor.flashrank_rerank import FlashRankRerank
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models
@@ -21,13 +20,17 @@ from observability import get_logger, retrieval_errors_total, span
 from rag.config import RAGConfig
 from rag.constants import (
     CHUNK_TYPE_KEY,
+    DELETED_KEY,
+    HAS_THREAD_ID_KEY,
     OWNER_ID_KEY,
     SECTION_TAIL_REFERENCE,
     SECTION_TYPE_KEY,
     SHARED_OWNER_ID,
     TASK_QA,
     TASK_SUMMARIZE,
+    THREAD_ID_KEY,
 )
+from rag.embeddings import embed_model_for
 
 logger = get_logger('rag.retriever')
 
@@ -78,7 +81,7 @@ class Retriever:
         self,
         config: RAGConfig,
         client: Optional[QdrantClient] = None,
-        embed_model: Optional[OllamaEmbedding] = None,
+        embed_model: Optional[Any] = None,
         reranker: Optional[FlashRankRerank] = None,
     ):
         self.config = config
@@ -96,10 +99,7 @@ class Retriever:
             collection_name=config.collection_name,
             enable_hybrid=True,
         )
-        self.embed_model = embed_model or OllamaEmbedding(
-            model_name=config.embedding_model,
-            base_url=config.ollama_base_url,
-        )
+        self.embed_model = embed_model or embed_model_for(config)
 
         if reranker is not None:
             self.reranker = reranker
@@ -114,6 +114,9 @@ class Retriever:
         # doc_id -> owner_id for in-process documents, so whole-document and
         # summarize shortcuts can never leak another requester's content.
         self._doc_owners: Dict[str, str] = {}
+        # doc_ids soft-deleted at runtime; their in-process shortcuts (whole-doc
+        # / summarize) must stop serving them until restored.
+        self._deleted_doc_ids: set = set()
         logger.info(f"Retriever initialized with {config.embedding_model} embeddings (hybrid search enabled)")
 
     @staticmethod
@@ -142,6 +145,8 @@ class Retriever:
             "doc_id": models.PayloadSchemaType.KEYWORD,
             "page_number": models.PayloadSchemaType.INTEGER,
             OWNER_ID_KEY: models.PayloadSchemaType.KEYWORD,
+            THREAD_ID_KEY: models.PayloadSchemaType.KEYWORD,
+            HAS_THREAD_ID_KEY: models.PayloadSchemaType.BOOL,
         }
         for field_name, schema in indexes.items():
             try:
@@ -259,6 +264,40 @@ class Retriever:
                 )
         except Exception as e:
             logger.debug(f"Collection cache reset skipped ({e})")
+
+    def set_doc_deleted(self, doc_id: str, deleted: bool) -> bool:
+        """Stamp (or clear) the soft-delete flag on a document's points.
+
+        Uses a payload merge so the change is invisible to retrieval until the
+        flag is set; restoring clears it, bringing the vectors back without any
+        re-embedding. In-process whole-document / summarize shortcuts are
+        updated in lockstep so they never serve a deleted document.
+        """
+        try:
+            self.client.set_payload(
+                collection_name=self.config.collection_name,
+                payload={DELETED_KEY: bool(deleted)},
+                points=models.FilterSelector(
+                    filter=models.Filter(
+                        must=[
+                            models.FieldCondition(
+                                key="doc_id",
+                                match=models.MatchValue(value=doc_id),
+                            )
+                        ]
+                    ),
+                ),
+            )
+        except Exception as e:
+            logger.warning(f"Could not {'' if deleted else 'un'}mark doc_id={doc_id}: {e}")
+            return False
+        if deleted:
+            self._deleted_doc_ids.add(doc_id)
+        else:
+            self._deleted_doc_ids.discard(doc_id)
+        self._clear_cache()
+        logger.info(f"Marked doc_id={doc_id} deleted={deleted}")
+        return True
 
     def delete_doc(self, doc_id: str) -> bool:
         """Delete every point belonging to ``doc_id`` (filter-based). Best-effort."""
@@ -381,19 +420,49 @@ class Retriever:
         self,
         owner_id: Optional[str] = None,
         doc_ids: Optional[List[str]] = None,
+        thread_id: Optional[str] = None,
     ) -> MetadataFilters:
         """Mandatory search pre-filter: exclude tail references, and scope hits
         either to an ACL grant list (``doc_ids`` - explicit shares) or to the
-        requester's documents plus the shared corpus. This is the authorization
-        boundary - it applies to every vector-search path (hybrid and dense
-        fallback alike)."""
+        requester's documents plus the shared corpus. When ``thread_id`` is
+        provided, results are restricted to that chat session's uploads.
+        Without a thread_id, legacy unscoped points and the shared corpus are
+        included. This is the authorization boundary - it applies to every
+        vector-search path (hybrid and dense fallback alike)."""
         filters = [
             MetadataFilter(
                 key=SECTION_TYPE_KEY,
                 value=SECTION_TAIL_REFERENCE,
                 operator=FilterOperator.NE,
-            )
+            ),
+            # Soft-deleted documents keep their vectors but must never surface
+            # in answers until they are restored.
+            MetadataFilter(
+                key=DELETED_KEY,
+                value=True,
+                operator=FilterOperator.NE,
+            ),
         ]
+        if thread_id:
+            # Exact match: only this thread's uploads.
+            filters.append(
+                MetadataFilter(
+                    key=THREAD_ID_KEY,
+                    value=thread_id,
+                    operator=FilterOperator.EQ,
+                )
+            )
+        else:
+            # No thread context: include legacy unscoped points + shared corpus.
+            # has_thread_id=False covers points stamped without a thread and
+            # legacy points created before thread scoping was introduced.
+            filters.append(
+                MetadataFilter(
+                    key=HAS_THREAD_ID_KEY,
+                    value=False,
+                    operator=FilterOperator.EQ,
+                )
+            )
         if doc_ids:
             filters.append(
                 MetadataFilter(
@@ -429,6 +498,7 @@ class Retriever:
         task: str = TASK_QA,
         owner_id: Optional[str] = None,
         extra_doc_ids: Optional[List[str]] = None,
+        thread_id: Optional[str] = None,
     ) -> List:
         """Retrieve nodes for a query, caching results per (session, task, owner).
 
@@ -437,14 +507,15 @@ class Retriever:
         separate entries because candidate counts differ per task. Owner is
         part of the key so one requester can never be served another's cached
         hits. ``extra_doc_ids`` (explicit ACL shares) are part of the key too,
-        so revoking a grant takes effect on the next query.
+        so revoking a grant takes effect on the next query. ``thread_id``
+        scopes retrieval to a specific chat session's uploads.
         """
         if self.index is None:
             raise ValueError("Index not built. Call build_index() or load_index() first.")
 
         session_id = session_id or "default"
         grants_key = tuple(sorted(extra_doc_ids)) if extra_doc_ids else ()
-        cache_key = (session_id, task, owner_id or "*", grants_key, query)
+        cache_key = (session_id, task, owner_id or "*", grants_key, thread_id or "*", query)
 
         with self._cache_lock:
             cached = self._cache.get(cache_key)
@@ -456,7 +527,7 @@ class Retriever:
                 self._cache.popitem(last=False)
 
         result = self._retrieve_pipeline(
-            query, task, owner_id=owner_id, extra_doc_ids=extra_doc_ids
+            query, task, owner_id=owner_id, extra_doc_ids=extra_doc_ids, thread_id=thread_id
         )
 
         # Double-checked locking: prefer an entry a concurrent caller may have
@@ -477,8 +548,9 @@ class Retriever:
         task: str = TASK_QA,
         owner_id: Optional[str] = None,
         extra_doc_ids: Optional[List[str]] = None,
+        thread_id: Optional[str] = None,
     ) -> List:
-        filters = self._retrieval_filters(owner_id)
+        filters = self._retrieval_filters(owner_id, thread_id=thread_id)
 
         if task == TASK_SUMMARIZE:
             # Whole-document shortcuts stay owner-scoped; explicit ACL shares
@@ -542,7 +614,7 @@ class Retriever:
         nodes = [
             n
             for doc_id, bucket in self._ingested.items()
-            if self._owner_allows(doc_id, owner_id)
+            if self._owner_allows(doc_id, owner_id) and doc_id not in self._deleted_doc_ids
             for n in bucket
             if n.metadata.get(SECTION_TYPE_KEY) != SECTION_TAIL_REFERENCE
         ]
@@ -574,6 +646,11 @@ class Retriever:
         if len(self._ingested) != 1:
             return None
         doc_id = next(iter(self._ingested))
+        if doc_id in self._deleted_doc_ids:
+            logger.info(
+                f"Whole-document context skipped: doc {doc_id[:8]} is soft-deleted"
+            )
+            return None
         if not self._owner_allows(doc_id, owner_id):
             logger.info(
                 f"Whole-document context skipped: doc {doc_id[:8]} is not "

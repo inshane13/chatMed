@@ -5,7 +5,7 @@ Dependency flow is strictly downward, one direction, no cycles:
     constants <- config <- redaction/prompts <- ingestor/retriever/generator <- engine
 
 Public surface is explicit: everything previously importable from the
-``rag_engine`` compatibility module is re-exported here.
+compatibility shim is re-exported here.
 """
 
 from observability import setup_logging
@@ -58,8 +58,8 @@ from rag.prompts import (  # noqa: E402
     UNTRUSTED_CONTEXT_RULE,
 )
 from rag.redaction import (  # noqa: E402
-    _merge_spans,
     get_phi_analyzer,
+    merge_spans,
     redact_phi,
     redact_with_presidio,
 )
@@ -107,7 +107,7 @@ __all__ = [
     "TASK_QA",
     "TASK_SUMMARIZE",
     "UNTRUSTED_CONTEXT_RULE",
-    "_merge_spans",
+    "merge_spans",
     "get_phi_analyzer",
     "is_low_confidence",
     "redact_phi",

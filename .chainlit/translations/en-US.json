@@ -58,20 +58,20 @@
     },
     "chat": {
         "input": {
-            "placeholder": "Type your message here...",
+            "placeholder": "Ask anything about your documents...",
             "actions": {
-                "send": "Send message",
+                "send": "Send query",
                 "stop": "Stop Task",
-                "attachFiles": "Attach files"
+                "attachFiles": "Attach documents"
             }
         },
         "favorites": {
-            "use": "Use a favorite message",
-            "headline": "Favorite Messages",
-            "remove": "Remove favorite",
+            "use": "Use a saved query",
+            "headline": "Saved Queries",
+            "remove": "Remove from saved",
             "empty": {
-                "title": "No Saved Prompts Yet",
-                "description": "Start by sending a prompt and star it or star a prompt from previous chats"
+                "title": "No Saved Queries Yet",
+                "description": "Star a query to save it for future reference"
             }
         },
         "commands": {
@@ -85,7 +85,7 @@
             "connecting": "Connecting"
         },
         "fileUpload": {
-            "dragDrop": "Drag and drop files here",
+            "dragDrop": "Drag and drop documents here",
             "browse": "Browse Files",
             "sizeLimit": "Limit:",
             "errors": {
@@ -109,8 +109,8 @@
                 }
             },
             "feedback": {
-                "positive": "Helpful",
-                "negative": "Not helpful",
+                "positive": "Clinically relevant",
+                "negative": "Not relevant",
                 "edit": "Edit feedback",
                 "dialog": {
                     "title": "Add a comment",
@@ -124,22 +124,22 @@
             }
         },
         "history": {
-            "title": "Last Inputs",
-            "empty": "Such empty...",
+            "title": "Recent Queries",
+            "empty": "No queries yet",
             "show": "Show history"
         },
         "settings": {
-            "title": "Settings panel",
-            "customize": "Customize your chat settings here"
+            "title": "Settings",
+            "customize": "Configure session settings"
         },
-        "watermark": "LLMs can make mistakes. Check important info."
+        "watermark": "LLMs can make mistakes. Always verify important health information against your primary sources."
     },
     "threadHistory": {
         "sidebar": {
-            "title": "Past Chats",
+            "title": "Consultation History",
             "filters": {
                 "search": "Search",
-                "placeholder": "Search conversations..."
+                "placeholder": "Search consultations..."
             },
             "timeframes": {
                 "today": "Today",
@@ -147,14 +147,14 @@
                 "previous7days": "Previous 7 days",
                 "previous30days": "Previous 30 days"
             },
-            "empty": "No threads found",
+            "empty": "No consultations found",
             "actions": {
                 "close": "Close sidebar",
                 "open": "Open sidebar"
             }
         },
         "thread": {
-            "untitled": "Untitled Conversation",
+            "untitled": "Untitled Consultation",
             "menu": {
                 "rename": "Rename",
                 "share": "Share",
@@ -176,21 +176,21 @@
                 },
                 "delete": {
                     "title": "Confirm deletion",
-                    "description": "This will delete the thread as well as its messages and elements. This action cannot be undone",
-                    "success": "Chat deleted",
-                    "inProgress": "Deleting chat"
+                    "description": "This will permanently delete this consultation including all uploaded documents and message history. This action cannot be undone.",
+                    "success": "Consultation deleted",
+                    "inProgress": "Deleting consultation"
                 },
                 "rename": {
-                    "title": "Rename Thread",
-                    "description": "Enter a new name for this thread",
+                    "title": "Rename Consultation",
+                    "description": "Enter a new name for this consultation",
                     "form": {
                         "name": {
                             "label": "Name",
                             "placeholder": "Enter new name"
                         }
                     },
-                    "success": "Thread renamed!",
-                    "inProgress": "Renaming thread"
+                    "success": "Consultation renamed",
+                    "inProgress": "Renaming consultation"
                 }
             }
         }
@@ -206,11 +206,11 @@
             }
         },
         "newChat": {
-            "button": "New Chat",
+            "button": "New Consultation",
             "dialog": {
-                "title": "Create New Chat",
-                "description": "This will clear your current chat history. Are you sure you want to continue?",
-                "tooltip": "New Chat"
+                "title": "Start New Consultation",
+                "description": "This will clear your current consultation history. Are you sure you want to continue?",
+                "tooltip": "New Consultation"
             }
         },
         "user": {

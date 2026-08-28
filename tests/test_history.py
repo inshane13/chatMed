@@ -125,7 +125,7 @@ def test_transient_steps_are_never_persisted(layer):
                 "id": "spin",
                 "threadId": "t4",
                 "type": "assistant_message",
-                "output": "⠋ Processing your document…",
+                "output": "⠋ Learning from document.pdf…",
                 "metadata": {"transient": True},
             }
         )
@@ -151,7 +151,7 @@ def test_step_upsert_updates_in_place(layer):
     assert thread["steps"][0]["output"] == "final answer text"
 
 
-def test_delete_thread_cascades_steps(layer):
+def test_delete_thread_soft_deletes_and_restores(layer, store):
     run(layer.bind_owner("t6", "google:stu"))
     run(
         layer.create_step(
@@ -164,10 +164,77 @@ def test_delete_thread_cascades_steps(layer):
             }
         )
     )
+    before = run(layer.list_threads(_pagination(), _filter(user="google:stu")))
+    assert [t["id"] for t in before.data] == ["t6"]
+
     run(layer.delete_thread("t6"))
 
-    assert run(layer.get_thread("t6")) is None
-    assert run(layer.get_thread_author("t6")) == ""
+    # Soft-deleted: hidden from listings (sidebar) but the row survives so a
+    # restore brings the whole consultation back.
+    after = run(layer.list_threads(_pagination(), _filter(user="google:stu")))
+    assert after.data == []
+    assert run(layer.get_thread_author("t6")) == "google:stu"
+
+    store.restore_thread("t6")
+    restored = run(layer.list_threads(_pagination(), _filter(user="google:stu")))
+    assert [t["id"] for t in restored.data] == ["t6"]
+    assert run(layer.get_thread("t6"))["steps"][0]["output"] == "q"
+
+
+def test_delete_thread_soft_deletes_documents_and_invokes_hook(layer, store):
+    hook = []
+    layer.deleted_docs_hook = lambda doc_id, deleted: hook.append((doc_id, deleted))
+
+    store.record_document("dhd", owner_id="google:stu", filename="f.pdf", thread_id="t7")
+    run(layer.bind_owner("t7", "google:stu"))
+    run(layer.delete_thread("t7"))
+
+    assert store.get_document("dhd")["deleted_at"] is not None
+    assert hook == [("dhd", True)]
+    # Row survives soft deletion; only listings exclude it.
+    assert run(layer.get_thread("t7")) is not None
+
+
+def test_cm_command_steps_are_filtered_from_restore(layer):
+    run(layer.bind_owner("t8", "google:stu"))
+    run(
+        layer.create_step(
+            {
+                "id": "s8q",
+                "threadId": "t8",
+                "type": "user_message",
+                "output": "what causes ageing?",
+                "metadata": {},
+            }
+        )
+    )
+    run(
+        layer.create_step(
+            {
+                "id": "s8a",
+                "threadId": "t8",
+                "type": "assistant_message",
+                "output": "telomere attrition",
+                "metadata": {},
+            }
+        )
+    )
+    run(
+        layer.create_step(
+            {
+                "id": "s8cm",
+                "threadId": "t8",
+                "type": "user_message",
+                "output": "/cmdelete abc123",
+                "metadata": {},
+            }
+        )
+    )
+
+    thread = run(layer.get_thread("t8"))
+    outputs = [s["output"] for s in thread["steps"]]
+    assert "/cmdelete abc123" not in outputs
+    assert set(outputs) == {"what causes ageing?", "telomere attrition"}
 
 
 # -- feedback ------------------------------------------------------------------

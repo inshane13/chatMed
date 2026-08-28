@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from store import Store, _sanitize_path_component, persist_upload
+from store import Store, _now, _sanitize_path_component, persist_upload
 
 
 @pytest.fixture
@@ -59,12 +59,15 @@ def test_record_and_get_document(store):
         sha256="abc",
         doc_type="general",
         chunks=42,
+        relevance="medical",
     )
 
     record = store.get_document("doc123")
     assert record["filename"] == "report.pdf"
     assert record["chunks"] == 42
     assert record["stored_path"].endswith("abc.pdf")
+    assert record["relevance"] == "medical"
+    assert store.document_relevance("doc123") == "medical"
 
 
 def test_record_document_replaces_same_doc_id(store):
@@ -180,6 +183,71 @@ def test_get_store_falls_back_to_memory(monkeypatch, tmp_path):
         assert s.recent_messages("s1")[0]["content"] == "hello"
     finally:
         monkeypatch.setattr(store_module, "_store", None)
+
+
+# ---------------------------------------------------------------------------
+# Document library / soft delete (R1)
+# ---------------------------------------------------------------------------
+
+
+def test_soft_delete_restore_and_rename_document(store):
+    store.record_document("d1", owner_id="u1", filename="a.pdf", chunks=3)
+    store.record_document("d2", owner_id="u1", filename="b.pdf", chunks=5)
+
+    assert store.document_owner("d1") == "u1"
+    assert store.soft_delete_document("d1")
+    assert store.get_document("d1")["deleted_at"] is not None
+    assert "d1" in store.deleted_doc_ids() and "d2" not in store.deleted_doc_ids()
+
+    # Default listing hides deleted; include_deleted=True surfaces them.
+    assert [r["doc_id"] for r in store.list_documents("u1")] == ["d2"]
+    assert {r["doc_id"] for r in store.list_documents("u1", include_deleted=True)} == {
+        "d1",
+        "d2",
+    }
+    # Other owners never see these documents.
+    assert store.list_documents("u2") == []
+
+    assert store.restore_document("d1")
+    assert store.get_document("d1")["deleted_at"] is None
+    assert store.rename_document("d2", "renamed.pdf")
+    assert store.get_document("d2")["filename"] == "renamed.pdf"
+
+
+def test_record_document_clears_soft_delete_on_reindex(store):
+    store.record_document("d1", owner_id="u1", filename="a.pdf")
+    store.soft_delete_document("d1")
+    store.record_document("d1", owner_id="u1", filename="a.pdf")
+    assert store.get_document("d1")["deleted_at"] is None
+
+
+def test_record_document_thread_scoping(store):
+    store.record_document("ta", owner_id="u1", filename="a.pdf", thread_id="t1")
+    store.record_document("tb", owner_id="u1", filename="b.pdf", thread_id="t1")
+    store.record_document("tc", owner_id="u1", filename="c.pdf", thread_id="t2")
+
+    assert store.document_thread("ta") == "t1"
+    assert store.document_thread("tc") == "t2"
+    assert set(store.documents_for_thread("t1")) == {"ta", "tb"}
+
+
+def test_thread_soft_delete_restore_and_list(store):
+    now = _now()
+    store.execute(
+        "INSERT INTO threads (id, user_identifier, name, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("t9", "google:x", "Q", now, now),
+    )
+    assert store.list_deleted_threads("google:x") == []
+
+    assert store.soft_delete_thread("t9")
+    rows = store.list_deleted_threads("google:x")
+    assert [r["id"] for r in rows] == ["t9"]
+    # Scoped to the owning identifier only.
+    assert store.list_deleted_threads("google:y") == []
+
+    assert store.restore_thread("t9")
+    assert store.list_deleted_threads("google:x") == []
 
 
 # ---------------------------------------------------------------------------

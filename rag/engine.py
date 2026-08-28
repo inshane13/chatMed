@@ -3,9 +3,7 @@
 from contextlib import aclosing
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
-import httpx
 from llama_index.core import Settings
-from llama_index.embeddings.ollama import OllamaEmbedding
 from qdrant_client import models
 
 from observability import get_logger, span
@@ -29,6 +27,7 @@ from rag.constants import (
     TASK_CHITCHAT,
     TASK_QA,
 )
+from rag.embeddings import embed_model_for
 from rag.generator import Generator, StreamEvent
 from rag.ingestor import Ingestor
 from rag.retriever import Retriever
@@ -52,11 +51,8 @@ class RAGEngine:
     ):
         self.config = config or RAGConfig.from_env()
 
-        # Configure LlamaIndex Settings to embed via Ollama during indexing.
-        Settings.embed_model = OllamaEmbedding(
-            model_name=self.config.embedding_model,
-            base_url=self.config.ollama_base_url,
-        )
+        # Configure LlamaIndex Settings to embed via the configured provider.
+        Settings.embed_model = embed_model_for(self.config)
 
         self.ingestor = ingestor or Ingestor(self.config)
         self.retriever = retriever or Retriever(self.config)
@@ -64,9 +60,10 @@ class RAGEngine:
         logger.info("RAGEngine initialized with all components")
 
     def load_and_split_pdf(
-        self, file_path: str, doc_type: Optional[str] = None, owner_id: Optional[str] = None
+        self, file_path: str, doc_type: Optional[str] = None, owner_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
     ) -> List:
-        return self.ingestor.process_pdf(file_path, doc_type=doc_type, owner_id=owner_id)
+        return self.ingestor.process_pdf(file_path, doc_type=doc_type, owner_id=owner_id, thread_id=thread_id)
 
     def retrieve(
         self,
@@ -75,6 +72,7 @@ class RAGEngine:
         task: str = TASK_QA,
         owner_id: Optional[str] = None,
         extra_doc_ids: Optional[List[str]] = None,
+        thread_id: Optional[str] = None,
     ) -> List:
         """Retrieve relevant nodes for a query (with per-session caching).
 
@@ -82,6 +80,7 @@ class RAGEngine:
         documents plus the shared corpus via a mandatory pre-search filter.
         ``extra_doc_ids`` adds documents explicitly shared with the requester
         (resolved from the ACL store) via a second merged search pass.
+        ``thread_id`` scopes retrieval to a specific chat session's uploads.
         """
         return self.retriever.retrieve(
             query,
@@ -89,6 +88,7 @@ class RAGEngine:
             task=task,
             owner_id=owner_id,
             extra_doc_ids=extra_doc_ids,
+            thread_id=thread_id,
         )
 
     async def generate_stream(
@@ -172,6 +172,27 @@ class RAGEngine:
         except Exception:
             return False
 
+    def has_index_for_thread(self, thread_id: str) -> bool:
+        """True if the collection contains any points tagged with this thread_id."""
+        if not thread_id:
+            return self.has_index()
+        try:
+            from qdrant_client import models as qm
+            count = self.retriever.client.count(
+                collection_name=self.config.collection_name,
+                count_filter=qm.Filter(
+                    must=[
+                        qm.FieldCondition(
+                            key="thread_id", match=qm.MatchValue(value=thread_id)
+                        )
+                    ]
+                ),
+                exact=True,
+            ).count
+            return count > 0
+        except Exception:
+            return self.has_index()
+
     def index_stats(self) -> Optional[Dict[str, Any]]:
         """Collection stats: total points plus section/chunk-type/document breakdowns.
 
@@ -212,9 +233,7 @@ class RAGEngine:
                     SECTION_ABSTRACT,
                     SECTION_METHODS,
                     SECTION_RESULTS,
-                    SECTION_ABSTRACT,
-    SECTION_BODY_CONTENT,
-    SECTION_DIAGNOSIS,
+                    SECTION_DIAGNOSIS,
                     SECTION_TREATMENT_DOSAGE,
                     SECTION_LAB_RESULTS,
                     SECTION_DISCLAIMER,
@@ -282,22 +301,3 @@ class RAGEngine:
             )
         except Exception as e:
             logger.debug(f"Vector-size check skipped: {e}")
-
-    async def health_check(self) -> Dict[str, Any]:
-        """Verify connectivity to Qdrant and Ollama."""
-        status = {"qdrant": False, "ollama": False}
-        try:
-            self.retriever.client.get_collections()
-            status["qdrant"] = True
-        except Exception as e:
-            logger.error(f"Qdrant health check failed: {e}")
-
-        try:
-            async with httpx.AsyncClient(timeout=2) as client:
-                resp = await client.get(f"{self.config.ollama_base_url}/api/tags")
-                if resp.status_code == 200:
-                    status["ollama"] = True
-        except Exception as e:
-            logger.error(f"Ollama health check failed: {e}")
-
-        return status

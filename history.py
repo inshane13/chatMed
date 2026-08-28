@@ -20,18 +20,18 @@ formal per-call authorization model belongs to the cloud edition.
 
 import json
 import uuid
-from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from chainlit.data.base import BaseDataLayer
 from chainlit.types import Feedback, PaginatedResponse, Pagination, ThreadFilter
 from chainlit.user import PersistedUser, User
 
+from observability import get_logger
+from store import _now
+
 TRANSIENT_KEY = "transient"
 
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+_logger = get_logger("history")
 
 
 def _dumps(value) -> Optional[str]:
@@ -61,6 +61,11 @@ class SQLiteDataLayer(BaseDataLayer):
 
     def __init__(self, store):
         self._store = store
+        # Optional callback run when a thread deletion soft-deletes its
+        # documents (wired to the retriever by app.py so their vectors stop
+        # surfacing). Best-effort by contract: hook failures must never undo
+        # the persistence.
+        self.deleted_docs_hook = None
 
     # -- users ---------------------------------------------------------------
 
@@ -150,6 +155,12 @@ class SQLiteDataLayer(BaseDataLayer):
         )
         steps = []
         for r in rows:
+            # Hide hidden "/cm*" library-command user bubbles from restored
+            # transcripts (their live bubbles are hidden by custom.js).
+            if r["type"] == "user_message":
+                out = _loads(r["output_json"])
+                if isinstance(out, str) and out.strip().startswith("/cm"):
+                    continue
             steps.append(
                 {
                     "id": r["id"],
@@ -169,11 +180,18 @@ class SQLiteDataLayer(BaseDataLayer):
 
     # -- elements ------------------------------------------------------------
 
+    def _element_rows(self, thread_id: str) -> List[Dict]:
+        rows = self._store.fetchall(
+            "SELECT * FROM thread_elements WHERE thread_id = ? ORDER BY rowid",
+            (thread_id,),
+        )
+        return [dict(r) for r in rows]
+
     async def create_element(self, element):
         self._store.execute(
-            """INSERT OR REPLACE INTO elements (id, thread_id, mime, name,
-                   path, url, display, for_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO thread_elements
+                   (id, thread_id, mime, name, path, url, display, for_id, chainlit_key)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 getattr(element, "id", None),
                 getattr(element, "thread_id", None),
@@ -183,12 +201,13 @@ class SQLiteDataLayer(BaseDataLayer):
                 getattr(element, "url", None),
                 getattr(element, "display", None),
                 getattr(element, "for_id", None),
+                getattr(element, "chainlit_key", None),
             ),
         )
 
     async def get_element(self, thread_id: str, element_id: str):
         row = self._store.fetchone(
-            "SELECT * FROM elements WHERE id = ? AND thread_id = ?",
+            "SELECT * FROM thread_elements WHERE id = ? AND thread_id = ?",
             (element_id, thread_id),
         )
         if row is None:
@@ -198,11 +217,11 @@ class SQLiteDataLayer(BaseDataLayer):
     async def delete_element(self, element_id: str, thread_id: Optional[str] = None):
         if thread_id:
             self._store.execute(
-                "DELETE FROM elements WHERE id = ? AND thread_id = ?",
+                "DELETE FROM thread_elements WHERE id = ? AND thread_id = ?",
                 (element_id, thread_id),
             )
         else:
-            self._store.execute("DELETE FROM elements WHERE id = ?", (element_id,))
+            self._store.execute("DELETE FROM thread_elements WHERE id = ?", (element_id,))
 
     # -- feedback --------------------------------------------------------------
 
@@ -227,6 +246,26 @@ class SQLiteDataLayer(BaseDataLayer):
             "SELECT * FROM threads WHERE id = ?", (thread_id,)
         )
 
+    def _element_to_dict(self, row: Dict) -> Dict:
+        mime = row.get("mime") or ""
+        etype = "pdf" if mime == "application/pdf" else "file"
+        return {
+            "id": row.get("id"),
+            "threadId": row.get("thread_id"),
+            "type": etype,
+            "mime": mime,
+            "name": row.get("name"),
+            "path": row.get("path"),
+            "url": row.get("url"),
+            "display": row.get("display") or "inline",
+            "forId": row.get("for_id"),
+            "chainlitKey": row.get("chainlit_key") or row.get("id"),
+        }
+
+    async def get_thread_elements(self, thread_id: str) -> List[Dict]:
+        """All persisted element rows for a thread (resume file re-registration)."""
+        return self._element_rows(thread_id)
+
     def _thread_to_dict(self, row, include_steps: bool = True) -> Dict:
         return {
             "id": row["id"],
@@ -237,26 +276,48 @@ class SQLiteDataLayer(BaseDataLayer):
             "tags": [],
             "metadata": _loads(row["metadata_json"]) or {},
             "steps": self._step_rows(row["id"]) if include_steps else [],
-            "elements": [],
+            "elements": [
+                self._element_to_dict(e)
+                for e in self._element_rows(row["id"])
+            ],
         }
 
     async def get_thread_author(self, thread_id: str) -> str:
+        """Return the email-based identifier that Chainlit's ACL checks against.
+
+        Chainlit's ``is_thread_author`` compares the JWT ``user.identifier``
+        (email) with this return value.  Threads may store either an email
+        (``google:...``) or a legacy UUID hex; the latter is resolved to the
+        matching email via the ``users`` table so the comparison always passes.
+        """
         row = self._thread_row(thread_id)
-        return (row and row["user_identifier"]) or ""
+        if not row:
+            return ""
+        uid = row["user_identifier"] or ""
+        if ":" in uid:
+            return uid  # already email-based (e.g. "google:...")
+        # Legacy UUID hex — resolve to the email Chainlit expects.
+        user_row = self._store.fetchone(
+            "SELECT identifier FROM users WHERE id = ?", (uid,)
+        )
+        return (user_row["identifier"] if user_row else uid)
 
     async def get_thread(self, thread_id: str):
         row = self._thread_row(thread_id)
         return self._thread_to_dict(row) if row else None
 
     async def delete_thread(self, thread_id: str):
-        self._store.execute("DELETE FROM steps WHERE thread_id = ?", (thread_id,))
-        self._store.execute(
-            "DELETE FROM elements WHERE thread_id = ?", (thread_id,)
-        )
-        self._store.execute(
-            "DELETE FROM feedbacks WHERE thread_id = ?", (thread_id,)
-        )
-        self._store.execute("DELETE FROM threads WHERE id = ?", (thread_id,))
+        """Soft-delete a thread: hide it (and its documents) without destroying
+        data, so a restore brings the whole consultation back."""
+        doc_ids = self._store.documents_for_thread(thread_id)
+        self._store.soft_delete_thread(thread_id)
+        for doc_id in doc_ids:
+            self._store.soft_delete_document(doc_id)
+            if self.deleted_docs_hook:
+                try:
+                    self.deleted_docs_hook(doc_id, True)
+                except Exception as e:
+                    _logger.debug(f"Retriever soft-delete for {doc_id} skipped ({e})")
 
     async def list_threads(self, pagination: Pagination, filters: ThreadFilter):
         # Sign-in gating: anonymous requesters get an empty history panel.
@@ -267,10 +328,19 @@ class SQLiteDataLayer(BaseDataLayer):
                 pageInfo={"hasNextPage": False, "startCursor": None, "endCursor": None},
             )
 
+        # Resolve UUID hex → email when the filter carries a persisted user id
+        # instead of the email-based identifier stored in threads.
+        if ":" not in identifier:
+            user_row = self._store.fetchone(
+                "SELECT identifier FROM users WHERE id = ?", (identifier,)
+            )
+            if user_row:
+                identifier = user_row["identifier"]
+
         offset = int(pagination.cursor) if pagination.cursor else 0
         limit = max(int(pagination.first), 1)
 
-        where = ["user_identifier = ?"]
+        where = ["user_identifier = ?", "deleted_at IS NULL"]
         params: list = [identifier]
         if filters.search:
             like = f"%{filters.search}%"

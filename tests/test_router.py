@@ -6,7 +6,7 @@ import pytest
 
 import rag
 import rag.generator
-from rag_engine import (
+from rag import (
     KNOWN_TASKS,
     SAFETY_DOSAGE,
     SAFETY_EMERGENCY,
@@ -229,7 +229,7 @@ def test_dosage_caution_injected_into_system_prompt(config):
 
 
 def test_thinking_disabled_for_mechanical_tasks_only(config):
-    from rag_engine import TASK_EXTRACT
+    from rag import TASK_EXTRACT
 
     generator = Generator(config)
 
@@ -240,7 +240,7 @@ def test_thinking_disabled_for_mechanical_tasks_only(config):
 
 
 def test_summarize_prompt_demands_synthesis(config):
-    from rag_engine import DOCUMENT_SUMMARIZE_PROMPT
+    from rag import DOCUMENT_SUMMARIZE_PROMPT
 
     assert "executive paragraph" in DOCUMENT_SUMMARIZE_PROMPT
     assert "conflict-of-interest" in DOCUMENT_SUMMARIZE_PROMPT

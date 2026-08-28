@@ -1,6 +1,6 @@
 """Prompt-injection hardening: context delimiters + untrusted-data rule."""
 
-from rag_engine import (
+from rag import (
     TASK_PROMPTS,
     UNTRUSTED_CONTEXT_RULE,
     Generator,
@@ -43,7 +43,7 @@ def test_rule_present_without_nodes(generator):
 
 
 def test_dosage_caution_comes_after_rule(generator):
-    from rag_engine import DOSAGE_CAUTION_BLOCK
+    from rag import DOSAGE_CAUTION_BLOCK
 
     messages = generator._build_messages(
         "question",

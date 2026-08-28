@@ -17,6 +17,27 @@ logger = get_logger("rag.config")
 class RAGConfig(BaseModel):
     """Configuration for RAG components with validation."""
 
+    # LLM provider (ollama | openai)
+    # ``ollama`` uses the native /api/chat endpoint (default, zero-config dev).
+    # ``openai`` targets any OpenAI-compatible /chat/completions endpoint.
+    # ``llm_base_url`` must be the full OpenAI-compatible base (SDK-style):
+    #   - Azure OpenAI:            https://<resource>.openai.azure.com/openai/v1/
+    #   - Foundry Models server:   https://<resource>.services.ai.azure.com/models
+    # api key comes from AZURE_AI_FOUNDRY_API_KEY / AZURE_OPENAI_API_KEY /
+    # LLM_API_KEY (legacy GITHUB_MODELS_TOKEN kept as a fallback).
+    llm_provider: str = Field(default="ollama", description="LLM provider: 'ollama' or 'openai'")
+    llm_base_url: Optional[str] = Field(
+        default=None,
+        description="OpenAI-compatible base URL (LLM_BASE_URL / AZURE_AI_FOUNDRY_BASE_URL)",
+    )
+    llm_api_key: Optional[str] = Field(
+        default=None,
+        description="API key for openai provider (AZURE_AI_FOUNDRY_API_KEY / LLM_API_KEY)",
+    )
+    llm_fallback_provider: Optional[str] = Field(
+        default=None, description="Secondary provider when the primary is unreachable ('ollama')"
+    )
+
     # Ollama
     ollama_base_url: str = Field(default="http://localhost:11434", description="Ollama server URL")
     embedding_model: str = Field(default="nomic-embed-text", description="Embedding model name")
@@ -33,6 +54,95 @@ class RAGConfig(BaseModel):
     num_ctx: int = Field(default=32768, gt=0, description="LLM context window size")
     num_predict: int = Field(default=2048, gt=0, description="Maximum tokens to generate per response")
     top_p: float = Field(default=0.9, ge=0.0, le=1.0, description="Nucleus sampling probability")
+
+    # Embedding provider (ollama | local | openai)
+    # - ``ollama``: default, uses OllamaEmbedding over the Ollama server.
+    # - ``local``: free offline ONNX via fastembed (all-MiniLM-L6-v2) - the
+    #   zero-token-cost path used on the Azure/cloud stack.
+    # - ``openai``: OpenAI-compatible /embeddings (Azure OpenAI / Foundry).
+    embedding_provider: str = Field(default="ollama", description="Embedding provider: 'ollama', 'local', or 'openai'")
+    embedding_local_model: str = Field(
+        default="all-MiniLM-L6-v2", description="Fastembed ONNX model for the 'local' provider"
+    )
+    embedding_openai_model: str = Field(
+        default="text-embedding-3-small", description="Model name for the 'openai' embedding provider"
+    )
+
+    # Object storage backend (local | azure_blob)
+    # ``local``: DATA_DIR/uploads (default, zero-config). ``azure_blob``:
+    # Azure Blob Storage behind a connection string; raw PDFs stay immutable
+    # as the source of truth and are served via presigned/SAS URLs.
+    storage_provider: str = Field(default="local", description="Storage backend: 'local' or 'azure_blob'")
+    azure_storage_connection_string: Optional[str] = Field(
+        default=None, description="Azure Blob Storage connection string (AZURE_STORAGE_CONNECTION_STRING)"
+    )
+    azure_storage_account: Optional[str] = Field(
+        default=None, description="Azure storage account name (AZURE_STORAGE_ACCOUNT)"
+    )
+    azure_storage_container: str = Field(
+        default="medassist", description="Blob container holding uploaded documents (AZURE_STORAGE_CONTAINER)"
+    )
+
+    # Database backend (sqlite | cosmos)
+    # ``sqlite`` is the running default. ``cosmos`` activates when a
+    # connection string is configured (managed-metadata path on the free tier).
+    db_provider: str = Field(default="sqlite", description="Persistent store backend: 'sqlite' or 'cosmos'")
+    cosmos_connection_string: Optional[str] = Field(
+        default=None, description="Azure Cosmos DB connection string (COSMOS_CONNECTION_STRING)"
+    )
+    cosmos_database: Optional[str] = Field(
+        default=None, description="Cosmos database name (COSMOS_DATABASE)"
+    )
+
+    # OCR provider (docling | azure_di)
+    # ``docling`` uses local layout parsing + OCR (default, free and unlimited).
+    # ``azure_di`` routes scanned pages through Azure AI Document Intelligence
+    # (free F0 tier ~500 pages/month) - pages are counted against the budget.
+    ocr_provider: str = Field(default="docling", description="OCR provider: 'docling' or 'azure_di'")
+    azure_doc_intelligence_endpoint: Optional[str] = Field(
+        default=None, description="Azure AI Document Intelligence endpoint (AZURE_DOC_INTELLIGENCE_ENDPOINT)"
+    )
+    azure_doc_intelligence_key: Optional[str] = Field(
+        default=None, description="Azure AI Document Intelligence key (AZURE_DOC_INTELLIGENCE_KEY)"
+    )
+    ocr_page_budget: int = Field(
+        default=500, gt=0, description="Monthly page budget for the azure_di OCR provider"
+    )
+
+    # Auth mode (guest | entra | header)
+    # ``guest``: anonymous sessions isolated per browser (dev default).
+    # ``entra``: production - unauthenticated sessions are refused.
+    # ``header``: trust an upstream gateway identity header (Azure Static Web
+    # Apps built-in auth / App Gateway), mapping it to the owner id.
+    auth_mode: str = Field(default="guest", description="Auth mode: 'guest', 'entra', or 'header'")
+    entra_authority: Optional[str] = Field(
+        default=None, description="Entra External ID authority URL (ENTRA_AUTHORITY)"
+    )
+    entra_client_id: Optional[str] = Field(
+        default=None, description="Entra application client id (ENTRA_CLIENT_ID)"
+    )
+    auth_proxy_header: str = Field(
+        default="X-MS-CLIENT-PRINCIPAL-NAME", description="Trusted upstream identity header for auth_mode=header"
+    )
+
+    # Queue / background jobs driver (local | azure)
+    # ``local``: in-process thread-safe job broker (dev default).
+    # ``azure``: cloud queue (Azure Storage Queue / Service Bus) for the
+    # async ingestion worker on the managed stack.
+    queue_driver: str = Field(default="local", description="Job queue driver: 'local' or 'azure'")
+    azure_queue_connection_string: Optional[str] = Field(
+        default=None, description="Azure Storage Queue connection string (AZURE_QUEUE_CONNECTION_STRING)"
+    )
+
+    # Free-tier / cost caps (enforced by usage.py)
+    max_doc_pages: int = Field(default=15, gt=0, description="Hard cap on pages per uploaded PDF")
+    daily_query_cap: int = Field(default=10, ge=0, description="Max AI queries per user per day (0 = unlimited)")
+    storage_cap_gb: float = Field(default=2.0, ge=0.0, description="Max stored bytes per user in GB (0 = unlimited)")
+    monthly_ai_budget_tokens: int = Field(
+        default=200_000, ge=0, description="Monthly per-user LLM token budget (0 = unlimited)"
+    )
+    max_uploads_parallel: int = Field(default=2, gt=0, description="Max documents processed concurrently per user")
+    app_env: str = Field(default="development", description="Runtime environment: 'development' or 'production'")
 
     # Qdrant
     qdrant_host: str = Field(
@@ -71,6 +181,15 @@ class RAGConfig(BaseModel):
     # Chunking (applied by the ingestion node parser when supported)
     chunk_size: int = Field(default=1500, gt=0, description="Target chunk size for parsed nodes")
     chunk_overlap: int = Field(default=200, ge=0, description="Overlap between consecutive chunks")
+
+    # Document relevance check (attach-time medical-domain classification)
+    relevance_check: bool = Field(
+        default=True,
+        description="Warn when an uploaded document is not medically relevant",
+    )
+    relevance_sample_chars: int = Field(
+        default=2000, ge=100, description="Max sample chars fed to the relevance classifier"
+    )
 
     # Ingestion noise filtering
     header_footer_max_chars: int = Field(
@@ -140,6 +259,62 @@ class RAGConfig(BaseModel):
             raise ValueError("router_mode must be 'rules' or 'hybrid'")
         return v
 
+    @field_validator(
+        "llm_provider",
+        "embedding_provider",
+        "storage_provider",
+        "db_provider",
+        "ocr_provider",
+        "auth_mode",
+        "queue_driver",
+    )
+    @classmethod
+    def validate_choice(cls, v: str, info) -> str:
+        allowed = {
+            "llm_provider": ("ollama", "openai"),
+            "embedding_provider": ("ollama", "local", "openai"),
+            "storage_provider": ("local", "azure_blob"),
+            "db_provider": ("sqlite", "cosmos"),
+            "ocr_provider": ("docling", "azure_di"),
+            "auth_mode": ("guest", "entra", "header"),
+            "queue_driver": ("local", "azure"),
+        }
+        field = info.field_name or ""
+        if v not in allowed.get(field, ()):
+            raise ValueError(f"{field} must be one of {allowed.get(field)}, got: {v!r}")
+        return v
+
+    @property
+    def openai_configured(self) -> bool:
+        """True when the openai provider has a token (Foundry / Azure OpenAI)."""
+        return self.llm_provider == "openai" and bool(self.llm_api_key)
+
+    @property
+    def effective_llm_base_url(self) -> str:
+        """Resolved OpenAI-compatible base URL (``LLM_BASE_URL`` must be explicit).
+
+        No implicit default: the former GitHub Models endpoint
+        (``https://models.github.ai/inference``) was retired 2026-07-30, so a
+        missing base URL fails loudly in the OpenAI-compatible clients instead
+        of silently pointing at a dead service.
+        """
+        return (self.llm_base_url or "").rstrip("/")
+
+    @property
+    def storage_is_azure(self) -> bool:
+        return self.storage_provider == "azure_blob" and bool(self.azure_storage_connection_string)
+
+    @property
+    def ocr_is_azure_di(self) -> bool:
+        return self.ocr_provider == "azure_di" and bool(
+            self.azure_doc_intelligence_endpoint and self.azure_doc_intelligence_key
+        )
+
+    @property
+    def steady_auth_required(self) -> bool:
+        """Production auth must never fall back to anonymous sessions."""
+        return self.app_env == "production" or self.auth_mode in ("entra", "header")
+
     @property
     def qdrant_url(self) -> str:
         if self.qdrant_url_override:
@@ -168,10 +343,84 @@ class RAGConfig(BaseModel):
         if not qdrant_host:
             qdrant_url_override = os.getenv("QDRANT_URL")
         try:
+            # Foundry / Azure OpenAI share the openai provider; their env vars
+            # double as the model-name sources when the provider is openai.
+            github_token = (
+                os.getenv("AZURE_AI_FOUNDRY_API_KEY")
+                or os.getenv("AZURE_OPENAI_API_KEY")
+                or os.getenv("LLM_API_KEY")
+                or os.getenv("GITHUB_MODELS_TOKEN")
+            )
+            llm_provider = os.getenv("LLM_PROVIDER", "ollama")
+            if llm_provider == "openai":
+                llm_model = os.getenv(
+                    "GITHUB_MODELS_MODEL", os.getenv("OPENAI_LLM_MODEL", "gpt-4o-mini")
+                )
+                router_llm_model = os.getenv(
+                    "GITHUB_MODELS_ROUTER_MODEL",
+                    os.getenv("OPENAI_ROUTER_MODEL", "Phi-3.5-mini-instruct"),
+                )
+                llm_reasoning_model = os.getenv(
+                    "GITHUB_MODELS_REASONING_MODEL",
+                    os.getenv("OPENAI_REASONING_MODEL", "gpt-4o-mini"),
+                )
+            else:
+                llm_model = os.getenv("OLLAMA_LLM_MODEL", "deepseek-r1:14b")
+                router_llm_model = os.getenv("ROUTER_LLM_MODEL", "qwen2.5:3b")
+                llm_reasoning_model = os.getenv(
+                    "OLLAMA_LLM_REASONING_MODEL", os.getenv("OLLAMA_LLM_MODEL", "deepseek-r1:14b")
+                )
             return cls(
+                llm_provider=llm_provider,
+                llm_base_url=(
+                    os.getenv("LLM_BASE_URL")
+                    or os.getenv("AZURE_AI_FOUNDRY_BASE_URL")
+                    or os.getenv("GITHUB_MODELS_BASE_URL")
+                    or (
+                        f"{os.getenv('AZURE_OPENAI_ENDPOINT').rstrip('/')}/openai/v1"
+                        if os.getenv("AZURE_OPENAI_ENDPOINT")
+                        else None
+                    )
+                ),
+                llm_api_key=github_token,
+                llm_fallback_provider=os.getenv("LLM_FALLBACK_PROVIDER"),
                 ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+                embedding_provider=os.getenv("EMBEDDING_PROVIDER", "ollama"),
+                embedding_local_model=os.getenv(
+                    "EMBEDDING_LOCAL_MODEL", "all-MiniLM-L6-v2"
+                ),
+                embedding_openai_model=os.getenv(
+                    "EMBEDDING_OPENAI_MODEL", "text-embedding-3-small"
+                ),
+                storage_provider=os.getenv("STORAGE_PROVIDER", "local"),
+                azure_storage_connection_string=os.getenv("AZURE_STORAGE_CONNECTION_STRING"),
+                azure_storage_account=os.getenv("AZURE_STORAGE_ACCOUNT"),
+                azure_storage_container=os.getenv("AZURE_STORAGE_CONTAINER", "medassist"),
+                db_provider=os.getenv("DB_PROVIDER", "sqlite"),
+                cosmos_connection_string=os.getenv("COSMOS_CONNECTION_STRING"),
+                cosmos_database=os.getenv("COSMOS_DATABASE"),
+                ocr_provider=os.getenv("OCR_PROVIDER", "docling"),
+                azure_doc_intelligence_endpoint=os.getenv("AZURE_DOC_INTELLIGENCE_ENDPOINT"),
+                azure_doc_intelligence_key=os.getenv("AZURE_DOC_INTELLIGENCE_KEY"),
+                ocr_page_budget=int(os.getenv("OCR_PAGE_BUDGET", "500")),
+                auth_mode=os.getenv("AUTH_MODE", "guest"),
+                entra_authority=os.getenv("ENTRA_AUTHORITY"),
+                entra_client_id=os.getenv("ENTRA_CLIENT_ID"),
+                auth_proxy_header=os.getenv(
+                    "AUTH_PROXY_HEADER", "X-MS-CLIENT-PRINCIPAL-NAME"
+                ),
+                queue_driver=os.getenv("QUEUE_DRIVER", "local"),
+                azure_queue_connection_string=os.getenv("AZURE_QUEUE_CONNECTION_STRING"),
+                max_doc_pages=int(os.getenv("MAX_DOC_PAGES", "15")),
+                daily_query_cap=int(os.getenv("DAILY_QUERY_CAP", "10")),
+                storage_cap_gb=float(os.getenv("STORAGE_CAP_GB", "2.0")),
+                monthly_ai_budget_tokens=int(os.getenv("MONTHLY_AI_BUDGET_TOKENS", "200000")),
+                max_uploads_parallel=int(os.getenv("MAX_UPLOADS_PARALLEL", "2")),
+                app_env=os.getenv("APP_ENV", "development"),
                 embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
-                llm_model=os.getenv("OLLAMA_LLM_MODEL", "deepseek-r1:14b"),
+                llm_model=llm_model,
+                router_llm_model=router_llm_model,
+                llm_reasoning_model=llm_reasoning_model,
                 llm_temperature=float(os.getenv("LLM_TEMPERATURE", "0.5")),
                 num_ctx=int(os.getenv("NUM_CTX", "32768")),
                 num_predict=int(os.getenv("NUM_PREDICT", "2048")),
@@ -209,16 +458,16 @@ class RAGConfig(BaseModel):
                 ),
                 ollama_max_retries=int(os.getenv("OLLAMA_MAX_RETRIES", "1")),
                 ollama_retry_backoff=float(os.getenv("OLLAMA_RETRY_BACKOFF", "0.8")),
-                llm_reasoning_model=os.getenv(
-                    "OLLAMA_LLM_REASONING_MODEL", os.getenv("OLLAMA_LLM_MODEL", "deepseek-r1:14b")
-                ),
                 router_mode=os.getenv("ROUTER_MODE", "hybrid"),
-                router_llm_model=os.getenv("ROUTER_LLM_MODEL", "qwen2.5:3b"),
                 safety_router=_env_bool("SAFETY_ROUTER", True),
                 phi_redaction=_env_bool("PHI_REDACTION", False),
                 disclaimer_text=os.getenv("MEDICAL_DISCLAIMER_TEXT", DEFAULT_DISCLAIMER_TEXT),
                 default_doc_type=os.getenv("DOC_TYPE", "general"),
                 summarize_top_k=int(os.getenv("SUMMARIZE_TOP_K", "24")),
+                relevance_check=_env_bool("DOC_RELEVANCE_CHECK", True),
+                relevance_sample_chars=int(
+                    os.getenv("RELEVANCE_SAMPLE_CHARS", "2000")
+                ),
             )
         except Exception as e:
             logger.error(f"Configuration validation failed: {e}")

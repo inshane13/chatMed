@@ -1,32 +1,26 @@
-"""
-Cross-cutting observability for the chatMed RAG service.
+"""Small stdlib-only logging and resilience helpers for the chatMed RAG service.
 
-Centralizes four optional concerns so they degrade gracefully when their
-libraries are not yet installed, keeping existing behaviour intact:
+Third-party telemetry (structlog, OpenTelemetry, Arize Phoenix, Prometheus,
+pybreaker) was pruned to keep the service lean and dependency-light. What
+remains is behaviour that matters locally:
 
-- Structured JSON logging via structlog (falls back to stdlib logging).
-- OpenTelemetry spans (no-op when opentelemetry is unavailable).
-- Prometheus /metrics HTTP endpoint (no-op when prometheus_client is missing).
-- pybreaker circuit breaker (always-allowed when pybreaker is missing).
+- ``get_logger`` / ``setup_logging`` — plain ``logging`` honoring ``LOG_LEVEL``.
+- ``install_quiet_unraisable_hook`` — demotes GC noise from cancelled streams.
+- ``get_circuit_breaker`` — a minimal fail-fast guard around LLM calls.
+- ``span`` / ``*_total`` metrics — kept as no-ops so call sites stay valid.
 """
 
 import logging
 import os
 import sys
 import threading
+import time
 import types
 from contextlib import contextmanager, nullcontext
 
 # ---------------------------------------------------------------------------
-# Structured logging (structlog)
+# Logging (stdlib)
 # ---------------------------------------------------------------------------
-try:
-    import structlog
-
-    _HAS_STRUCTLOG = True
-except Exception:  # pragma: no cover - dependency optional
-    structlog = None
-    _HAS_STRUCTLOG = False
 
 def _resolve_log_level() -> int:
     """Accept numeric levels ("20") or standard names ("INFO"); default INFO."""
@@ -50,43 +44,19 @@ _LOG_LEVEL = _resolve_log_level()
 
 
 def setup_logging(level: int = _LOG_LEVEL) -> None:
-    """Configure the app logger. Stdlib `logging` when structlog is absent."""
-    if _HAS_STRUCTLOG:
-        structlog.configure(
-            processors=[
-                # Merge per-request context vars (request_id/session_id/...)
-                # into every event dict; must run first.
-                structlog.contextvars.merge_contextvars,
-                structlog.processors.add_log_level,
-                structlog.processors.TimeStamper(fmt="iso"),
-                structlog.processors.StackInfoRenderer(),
-                structlog.processors.format_exc_info,
-                structlog.processors.JSONRenderer(),
-            ],
-            wrapper_class=structlog.make_filtering_bound_logger(level),
-            logger_factory=structlog.PrintLoggerFactory(),
-            cache_logger_on_first_use=True,
-        )
-    else:
-        logging.basicConfig(
-            level=level,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
-
-
-def bind_log_context(**bindings) -> None:
-    """Bind per-request key/values carried into every structured log line."""
-    if _HAS_STRUCTLOG:
-        try:
-            structlog.contextvars.bind_contextvars(**bindings)
-        except Exception:  # pragma: no cover - logging must never break chat
-            pass
+    """Configure the app logger if it has no handlers yet (idempotent)."""
+    root = logging.getLogger()
+    if root.handlers:
+        root.setLevel(level)
+        return
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
 
 def get_logger(name: str):
-    if _HAS_STRUCTLOG:
-        return structlog.get_logger(name)
     return logging.getLogger(name)
 
 
@@ -132,30 +102,112 @@ def _quiet_unraisable_hook(unraisable) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Circuit breaker (pybreaker)
+# Spans (explicit OTEL spans pruned; kept as no-ops)
 # ---------------------------------------------------------------------------
-try:
-    import pybreaker
-    from pybreaker import CircuitBreakerError as CircuitOpenError
 
-    _HAS_PYBREAKER = True
-except Exception:  # pragma: no cover - dependency optional
-    pybreaker = None
-    _HAS_PYBREAKER = False
-
-    class CircuitOpenError(Exception):
-        """Raised when a circuit breaker is open and rejects a call."""
+def span(name: str, **attributes):
+    """Context manager placeholder for an explicit tracing span (no-op)."""
+    return nullcontext()
 
 
-class _AlwaysClosedBreaker:
-    """Placeholder that never trips so the app behaves exactly as before."""
+# ---------------------------------------------------------------------------
+# Metrics (Prometheus endpoint pruned; kept as no-ops)
+# ---------------------------------------------------------------------------
 
-    def calling(self):
+class _NoopMetric:
+    def __init__(self, *a, **k):
+        pass
+
+    def labels(self, *a, **k):
+        return _NoopMetric()
+
+    def inc(self, *a, **k):
+        pass
+
+    def observe(self, *a, **k):
+        pass
+
+    def time(self, *a, **k):
         return nullcontext()
 
+
+queries_total = _NoopMetric()
+retrieval_errors_total = _NoopMetric()
+llm_failures_total = _NoopMetric()
+query_duration_seconds = _NoopMetric()
+citations_invalid_total = _NoopMetric()
+abstentions_total = _NoopMetric()
+action_advice_total = _NoopMetric()
+
+
+# ---------------------------------------------------------------------------
+# Circuit breaker (pybreaker pruned; minimal stdlib replacement)
+# ---------------------------------------------------------------------------
+
+class CircuitOpenError(Exception):
+    """Raised when a circuit breaker is open and rejects a call."""
+
+
+class _CircuitBreaker:
+    """Minimal closed→open→half-open breaker with a single half-open trial.
+
+    Matches the pybreaker surface ``rag/generator`` relied on: ``calling()``
+    enters a guarded call and raises ``CircuitOpenError`` while the circuit is
+    open, records success on a clean exit and failure on an exception exit.
+    Thread-safe via a single lock; timing uses ``time.monotonic``.
+    """
+
+    def __init__(self, fail_max: int = 5, reset_timeout: float = 60.0):
+        self.fail_max = max(1, int(fail_max))
+        self.reset_timeout = max(0.0, float(reset_timeout))
+        self._lock = threading.Lock()
+        self._failures = 0
+        self._opened_at = None  # monotonic timestamp while the circuit is open
+        self._trial = False  # True while the single half-open trial runs
+
     @property
-    def state(self):
-        return "closed"
+    def state(self) -> str:
+        with self._lock:
+            if self._opened_at is None:
+                return "closed"
+            if time.monotonic() - self._opened_at >= self.reset_timeout:
+                return "half_open"
+            return "open"
+
+    @contextmanager
+    def calling(self):
+        with self._lock:
+            if self._opened_at is None:
+                if self._trial:
+                    raise CircuitOpenError("circuit open")
+            elif time.monotonic() - self._opened_at < self.reset_timeout:
+                raise CircuitOpenError("circuit open")
+            else:
+                self._opened_at = None  # grant the half-open trial
+                self._trial = True
+        try:
+            yield
+        except BaseException:
+            self._record_failure()
+            raise
+        else:
+            self._record_success()
+
+    def _record_success(self) -> None:
+        with self._lock:
+            self._failures = 0
+            self._opened_at = None
+            self._trial = False
+
+    def _record_failure(self) -> None:
+        with self._lock:
+            if self._trial:
+                self._opened_at = time.monotonic()
+                self._trial = False
+                return
+            self._failures += 1
+            if self._failures >= self.fail_max:
+                self._opened_at = time.monotonic()
 
 
 _CIRCUIT_BREAKERS: dict = {}
@@ -175,153 +227,13 @@ def get_circuit_breaker(name: str = "default"):
         if name in _CIRCUIT_BREAKERS:
             return _CIRCUIT_BREAKERS[name]
         prefix = name.upper() if name != "default" else "CIRCUIT"
-        if _HAS_PYBREAKER:
-            breaker = pybreaker.CircuitBreaker(
-                fail_max=int(
-                    os.getenv(f"{prefix}_FAIL_MAX", os.getenv("CIRCUIT_FAIL_MAX", "5"))
-                ),
-                reset_timeout=float(
-                    os.getenv(f"{prefix}_RESET_TIMEOUT", os.getenv("CIRCUIT_RESET_TIMEOUT", "60"))
-                ),
-            )
-        else:
-            breaker = _AlwaysClosedBreaker()
+        breaker = _CircuitBreaker(
+            fail_max=int(
+                os.getenv(f"{prefix}_FAIL_MAX", os.getenv("CIRCUIT_FAIL_MAX", "5"))
+            ),
+            reset_timeout=float(
+                os.getenv(f"{prefix}_RESET_TIMEOUT", os.getenv("CIRCUIT_RESET_TIMEOUT", "60"))
+            ),
+        )
         _CIRCUIT_BREAKERS[name] = breaker
         return breaker
-
-
-# ---------------------------------------------------------------------------
-# OpenTelemetry spans
-# ---------------------------------------------------------------------------
-try:
-    from opentelemetry import trace
-
-    _TRACER = trace.get_tracer("chatmed")
-except Exception:  # pragma: no cover - dependency optional
-    _TRACER = None
-
-
-def span(name: str, **attributes):
-    """Context manager creating an explicit span (no-op when OTEL absent)."""
-    tracer = _TRACER
-    if tracer is None:
-        return nullcontext()
-    if not attributes:
-        return tracer.start_as_current_span(name)
-
-    @contextmanager
-    def _cm():
-        with tracer.start_as_current_span(name) as record:
-            for key, value in attributes.items():
-                record.set_attribute(key, value)
-            yield
-
-    return _cm()
-
-
-# ---------------------------------------------------------------------------
-# Prometheus metrics
-# ---------------------------------------------------------------------------
-from http.server import BaseHTTPRequestHandler, HTTPServer
-
-try:
-    from prometheus_client import Counter, Histogram, generate_latest
-    from prometheus_client.exposition import CONTENT_TYPE_LATEST
-
-    _HAS_PROM = True
-except Exception:  # pragma: no cover - dependency optional
-    Counter = Histogram = generate_latest = None
-    CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
-    _HAS_PROM = False
-
-
-class _NoopMetric:
-    def __init__(self, *a, **k):
-        pass
-
-    def labels(self, *a, **k):
-        return _NoopMetric()
-
-    def inc(self, *a, **k):
-        pass
-
-    def observe(self, *a, **k):
-        pass
-
-    def time(self, *a, **k):
-        return nullcontext()
-
-
-if _HAS_PROM:
-    queries_total = Counter(
-        "rag_queries_total", "Total RAG queries processed"
-    )
-    retrieval_errors_total = Counter(
-        "rag_retrieval_errors_total", "Retrieval failures", ["stage"]
-    )
-    llm_failures_total = Counter(
-        "rag_llm_failures_total", "LLM call failures", ["stage"]
-    )
-    query_duration_seconds = Histogram(
-        "rag_query_duration_seconds",
-        "End-to-end query latency in seconds",
-    )
-    citations_invalid_total = Counter(
-        "rag_citations_invalid_total",
-        "Cited pages not backed by retrieved evidence",
-    )
-    abstentions_total = Counter(
-        "rag_abstentions_total",
-        "Answers withheld because retrieval confidence fell below the abstention gate",
-    )
-    action_advice_total = Counter(
-        "rag_action_advice_total",
-        "Answers flagged by the action-advice heuristic outside the dosage-caution flow",
-    )
-else:
-    queries_total = _NoopMetric()
-    retrieval_errors_total = _NoopMetric()
-    llm_failures_total = _NoopMetric()
-    query_duration_seconds = _NoopMetric()
-    citations_invalid_total = _NoopMetric()
-    abstentions_total = _NoopMetric()
-    action_advice_total = _NoopMetric()
-
-
-class _MetricsHandler(BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
-        if self.path != "/metrics":
-            self.send_error(404)
-            return
-        data = generate_latest()
-        self.send_response(200)
-        self.send_header("Content-Type", CONTENT_TYPE_LATEST)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def log_message(self, *args):
-        pass
-
-
-def start_metrics_server(host: str = "0.0.0.0", port: int = None) -> bool:
-    """Start a background HTTP server exposing /metrics. Best-effort, non-blocking."""
-    if not _HAS_PROM:
-        return False
-    port = int(port or os.getenv("METRICS_PORT", "9100"))
-    try:
-        server = HTTPServer((host, port), _MetricsHandler)
-        threading.Thread(
-            target=server.serve_forever,
-            daemon=True,
-            name="prometheus-metrics",
-        ).start()
-        get_logger("observability").info(
-            f"Prometheus metrics server started on port {port} at /metrics"
-        )
-        return True
-    except Exception as e:
-        get_logger("observability").warning(
-            f"Metrics server failed to start (continuing without metrics): {e}"
-        )
-        return False

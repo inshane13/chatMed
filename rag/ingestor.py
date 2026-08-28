@@ -5,11 +5,10 @@ import json
 import os
 import re
 import uuid
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from docling.document_converter import DocumentConverter
 from llama_index.core.schema import Document as LlamaDocument
-from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.node_parser.docling import DoclingNodeParser
 
 from observability import get_logger
@@ -18,6 +17,7 @@ from rag.constants import (
     CHUNK_TYPE_KEY,
     CHUNK_TYPE_TABLE,
     CHUNK_TYPE_TEXT,
+    HAS_THREAD_ID_KEY,
     OWNER_ID_KEY,
     SECTION_ABSTRACT,
     SECTION_BODY_CONTENT,
@@ -30,7 +30,9 @@ from rag.constants import (
     SECTION_TREATMENT_DOSAGE,
     SECTION_TYPE_KEY,
     SHARED_OWNER_ID,
+    THREAD_ID_KEY,
 )
+from rag.embeddings import embed_model_for
 from rag.redaction import get_phi_analyzer, redact_phi, redact_with_presidio
 
 logger = get_logger('rag.ingestor')
@@ -87,14 +89,11 @@ class Ingestor:
         self,
         config: RAGConfig,
         converter: Optional[DocumentConverter] = None,
-        embed_model: Optional[OllamaEmbedding] = None,
+        embed_model: Optional[Any] = None,
     ):
         self.config = config
         self.converter = converter or DocumentConverter()
-        self.embed_model = embed_model or OllamaEmbedding(
-            model_name=config.embedding_model,
-            base_url=config.ollama_base_url,
-        )
+        self.embed_model = embed_model or embed_model_for(config)
         self.node_parser = self._build_node_parser(self.config)
         logger.info(f"Ingestor initialized with Docling and {config.embedding_model} embeddings")
 
@@ -200,7 +199,8 @@ class Ingestor:
         return CHUNK_TYPE_TEXT
 
     def process_pdf(
-        self, file_path: str, doc_type: Optional[str] = None, owner_id: Optional[str] = None
+        self, file_path: str, doc_type: Optional[str] = None, owner_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
     ) -> List:
         documents = self.load_pdf(file_path)
         total_pages = documents[0].metadata.get("total_pages", 1)
@@ -272,6 +272,8 @@ class Ingestor:
                     "doc_id": doc_id,
                     "doc_type": effective_doc_type,
                     OWNER_ID_KEY: owner_id or SHARED_OWNER_ID,
+                    THREAD_ID_KEY: thread_id,
+                    HAS_THREAD_ID_KEY: thread_id is not None,
                     "source": self._origin_source(node) or documents[0].metadata.get("source", file_path),
                 }
             )

@@ -4,7 +4,7 @@ import pytest
 
 import rag
 import rag.retriever
-from rag_engine import TASK_QA, TASK_SUMMARIZE, RAGConfig, Retriever
+from rag import TASK_QA, TASK_SUMMARIZE, RAGConfig, Retriever
 from tests.conftest import FakeIndex, make_node
 
 

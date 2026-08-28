@@ -2,7 +2,7 @@
 
 import pytest
 
-from rag_engine import RAGConfig, top_retrieval_score
+from rag import RAGConfig, top_retrieval_score
 from tests.conftest import make_node
 
 

@@ -115,7 +115,7 @@ def test_empty_text_safe():
 # -- prompt content (fact vs interpretation vs action; multi-doc format) ------
 
 def test_qa_prompt_requests_interpretation_labels_and_multi_doc_cites():
-    from rag_engine import DOCUMENT_QA_PROMPT
+    from rag import DOCUMENT_QA_PROMPT
 
     assert 'Interpretation:' in DOCUMENT_QA_PROMPT
     assert '[Document title, p. X]' in DOCUMENT_QA_PROMPT
@@ -123,7 +123,7 @@ def test_qa_prompt_requests_interpretation_labels_and_multi_doc_cites():
 
 
 def test_compare_prompt_requests_doc_attributed_citations():
-    from rag_engine import DOCUMENT_COMPARE_PROMPT
+    from rag import DOCUMENT_COMPARE_PROMPT
 
     assert '[Document title, p. X]' in DOCUMENT_COMPARE_PROMPT
     assert 'Interpretation:' in DOCUMENT_COMPARE_PROMPT
@@ -170,7 +170,7 @@ def test_validate_ignores_non_numeric_uncited_sentences():
 
 
 def test_validate_handles_empty_and_disclaimer_text():
-    from rag_engine import DEFAULT_DISCLAIMER_TEXT
+    from rag import DEFAULT_DISCLAIMER_TEXT
 
     empty = validate_claims("")
     assert empty.total == 0

@@ -22,29 +22,6 @@ services:
       start_period: 10s
 
   # ==========================================================================
-  # ARIZE PHOENIX - Observability & Tracing
-  # ==========================================================================
-  phoenix:
-    image: arizephoenix/phoenix:latest
-    container_name: phoenix_tracing
-    ports:
-      - "6006:6006"  # UI and collector
-      - "4317:4317"  # OTLP gRPC
-      - "4318:4318"  # OTLP HTTP
-    volumes:
-      - phoenix_storage:/phoenix/storage
-    environment:
-      - PHOENIX_PORT=6006
-      - PHOENIX_HOST=0.0.0.0
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; s = socket.socket(); s.connect(('0.0.0.0', 6006)); s.close()"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-
-  # ==========================================================================
   # CHAINLIT RAG APPLICATION (Enterprise Features)
   # ==========================================================================
   chatmed_app:
@@ -52,7 +29,6 @@ services:
     container_name: chatmed_app
     ports:
       - "8000:8000"
-      - "9100:9100"  # Prometheus /metrics
     volumes:
       - ./documents:/app/documents:ro
       - chainlit_cache:/app/.chainlit
@@ -76,7 +52,7 @@ services:
       
       # Retrieval & Re-ranking
       - CHUNK_SIZE=1500
-      - CHUNK_OVERLAP=100
+      - CHUNK_OVERLAP=200
       - INITIAL_K=20
       - FINAL_K=5
       - RERANKER_MODEL=ms-marco-MiniLM-L-12-v2
@@ -88,11 +64,7 @@ services:
       - CHAINLIT_TIMEOUT=600
       - MAX_CONCURRENT_REQUESTS=3
       - REQUEST_TIMEOUT_SECONDS=120
-      
-      # Tracing (OTLP gRPC to Phoenix collector)
-      - PHOENIX_TRACING_ENABLED=true
-      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:4317
-      
+
       # Auth (from .env file)
       - CHAINLIT_AUTH_SECRET=${CHAINLIT_AUTH_SECRET}
       
@@ -110,8 +82,6 @@ services:
     depends_on:
       qdrant:
         condition: service_healthy
-      phoenix:
-        condition: service_healthy
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -127,8 +97,6 @@ services:
 # ==========================================================================
 volumes:
   qdrant_storage:
-    driver: local
-  phoenix_storage:
     driver: local
   chainlit_cache:
     driver: local

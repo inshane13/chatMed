@@ -1,8 +1,8 @@
 import asyncio
 import glob
+import json
 import os
 import time
-import uuid
 from contextlib import aclosing
 from typing import Dict, List, Optional
 
@@ -11,6 +11,7 @@ from chainlit.types import ThreadDict
 
 import auth as auth_layer
 import history as history_layer
+import library as library_layer
 import store as store_layer
 from citations import (
     cited_sources,
@@ -21,16 +22,14 @@ from citations import (
 from observability import (
     abstentions_total,
     action_advice_total,
-    bind_log_context,
     citations_invalid_total,
     get_logger,
     install_quiet_unraisable_hook,
     queries_total,
     query_duration_seconds,
     setup_logging,
-    start_metrics_server,
 )
-from rag_engine import (
+from rag import (
     SAFETY_DOSAGE,
     SAFETY_EMERGENCY,
     SAFETY_NORMAL,
@@ -41,11 +40,14 @@ from rag_engine import (
     RAGEngine,
     is_low_confidence,
 )
+from rag.relevance import (
+    RELEVANCE_UNKNOWN,
+    RelevanceClassifier,
+)
 
 setup_logging()
 logger = get_logger("app")
 
-start_metrics_server()
 install_quiet_unraisable_hook()
 
 # Persistent chat history: local SQLite data layer powers the sidebar and
@@ -66,15 +68,17 @@ def _thread_id() -> Optional[str]:
 
 
 async def _bind_thread_owner(name: Optional[str] = None) -> None:
-    """Attach the resolved chatmed owner to the active chainlit thread.
+    """Attach the resolved owner to the active chainlit thread.
 
-    chainlit only forwards user_id on authenticated session init; this
-    guarantees ownership is bound on our side too (first turn, uploads),
-    which the resume authorization and sidebar listing both key off.
+    ``user_identifier`` stores the email/session identifier (e.g.
+    ``google:...`` or ``anon:...``) because both Chainlit's delete ACL
+    (``is_thread_author`` compares ``current_user.identifier`` against
+    ``get_thread_author``) and the sidebar listing (which resolves the
+    persisted-user UUID to this identifier) key off that string.
     """
     owner = _current_owner_id()
     tid = _thread_id()
-    if not owner or not tid or owner.startswith("anon:"):
+    if not owner or not tid:
         return
     try:
         await _data_layer_instance.bind_owner(tid, owner, name)
@@ -84,36 +88,6 @@ async def _bind_thread_owner(name: Optional[str] = None) -> None:
 # OAuth login (Google) when configured; anonymous session isolation otherwise.
 auth_layer.register_oauth()
 
-
-def setup_telemetry():
-    """Initialize OpenTelemetry OTLP batch exporting to Phoenix with safe instrumentation.
-
-    Uses an out-of-process OTLP collector (the phoenix container) instead of an
-    in-process Phoenix server, avoiding telemetry thread deadlocks. Instrumentation
-    is wrapped in try/except so version mismatches never crash the app.
-    """
-    if os.getenv("PHOENIX_TRACING_ENABLED", "true").lower() not in ("true", "1", "yes"):
-        logger.info("Phoenix tracing disabled via PHOENIX_TRACING_ENABLED")
-        return
-    try:
-        from openinference.instrumentation.llama_index import LlamaIndexInstrumentor
-        from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        endpoint = os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "http://localhost:4317")
-        tracer_provider = TracerProvider()
-        tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
-        trace.set_tracer_provider(tracer_provider)
-        LlamaIndexInstrumentor().instrument()
-        logger.info(f"OpenTelemetry traces exporting to Phoenix at {endpoint}")
-    except Exception as e:
-        logger.warning(f"Telemetry setup failed ({e}); continuing without tracing")
-
-
-setup_telemetry()
-
 # CSRF hardening: reject cross-site non-navigation requests before they reach
 # any route (Fetch-Metadata headers; no-ops outside browsers).
 import middleware as middleware_layer
@@ -122,14 +96,25 @@ middleware_layer.install_same_site_guard()
 
 # RAG Engine setup (configuration resolved from environment for container networking)
 engine = RAGEngine(config=RAGConfig.from_env())
+relevance_classifier = RelevanceClassifier(engine.config)
+
+# Library API + soft-delete wiring: the sidebar's HTTP mutations stamp the
+# same Qdrant payload flag the retriever filters on, and deleting a chat
+# hides its documents from retrieval too.
+_library_bound = False
+try:
+    _data_layer_instance.deleted_docs_hook = engine.retriever.set_doc_deleted
+    library_layer.bind_engine(engine)
+    _library_bound = True
+except Exception as e:  # pragma: no cover - defensive; never crash startup
+    logger.warning(f"Library/soft-delete hook binding failed ({e})")
 
 DOCS_DIR = os.getenv("PDF_DIR", "documents")
 
-# Log where each service can be reached (helps find Qdrant/Phoenix UIs).
+# Log where each service can be reached (Qdrant dashboard is the main one).
 logger.info(
     f"Service URLs | app=http://localhost:8000 "
-    f"qdrant={engine.config.qdrant_url}/dashboard "
-    f"phoenix=http://localhost:6006 metrics=http://localhost:9100/metrics"
+    f"qdrant={engine.config.qdrant_url}/dashboard"
 )
 
 
@@ -177,17 +162,204 @@ def _preload_enabled() -> bool:
 
 
 async def _welcome(text: str):
+    await _push_library()
     msg = cl.Message(content=text)
     await msg.send()
 
 
-async def _index_pdf(pdf_path: str, owner_id: str | None) -> int:
-    """Split and index one PDF. Returns the number of chunks."""
-    nodes = await asyncio.to_thread(
-        engine.load_and_split_pdf, pdf_path, None, owner_id
+# Plain "I don't know how to answer about that." fallback for queries the
+# indexed documents don't support (zero hits or below the abstention score).
+_NO_ANSWER_MESSAGE = (
+    "I don't know how to answer about that — the documents I have don't "
+    "cover it. Try rephrasing, or attach a relevant PDF."
+)
+
+
+_LIBRARY_MARKER = "CM_LIBRARY_PAYLOAD:"
+
+
+def _library_payload(owner_id: Optional[str]) -> Dict:
+    """Sidebar panel snapshot: this requester's documents + deleted chats."""
+    store = store_layer.get_store()
+    signed_in = bool(owner_id) and not (owner_id or "").startswith("anon:")
+    docs = [
+        {
+            "doc_id": r["doc_id"],
+            "filename": r["filename"],
+            "chunks": r["chunks"],
+            "relevance": r["relevance"],
+            "created_at": r["created_at"],
+            "deleted": bool(r.get("deleted_at")),
+            "thread_id": r.get("thread_id"),
+        }
+        for r in store.list_documents(owner_id) if owner_id
+    ]
+    deleted_threads = store.list_deleted_threads(owner_id) if owner_id else []
+    return {
+        "signed_in": signed_in,
+        "docs": docs,
+        "deleted_threads": deleted_threads,
+    }
+
+
+async def _push_library() -> None:
+    """Push a library snapshot to the frontend sidebar (fire-and-forget).
+
+    Rides an ordinary (transient) assistant message whose content starts with
+    a recognizable marker; custom.js renders it into the sidebar and hides the
+    bubble. Transient steps are never persisted, so resumed chats stay clean.
+    """
+    try:
+        payload = _library_payload(_current_owner_id())
+        await cl.Message(
+            content=f"{_LIBRARY_MARKER}{json.dumps(payload)}",
+            metadata={"transient": True, "cm_library": True},
+        ).send()
+    except Exception as e:
+        logger.debug(f"Library panel push skipped ({e})")
+
+
+async def handle_document_command(query: str, owner_id: Optional[str]) -> Optional[str]:
+    """Handle hidden ``/cm*`` library commands (anonymous fallback transport).
+
+    Returns ``None`` when the query is not a command (or succeeded silently);
+    returns an error string when the command was recognised but could not be
+    honoured. Mutations are ownership-checked exactly like the HTTP API.
+    """
+    q = query.strip()
+    if not q.startswith("/cm"):
+        return None
+    cmd, _, arg = q.partition(" ")
+    arg = arg.strip()
+    store = store_layer.get_store()
+
+    async def _mark(doc_id: str, deleted: bool) -> None:
+        set_deleted = getattr(engine.retriever, "set_doc_deleted", None)
+        if set_deleted:
+            try:
+                await asyncio.to_thread(set_deleted, doc_id, deleted)
+            except Exception as e:
+                logger.debug(f"Soft-delete payload stamp skipped ({e})")
+
+    if cmd == "/cmdelete":
+        if store.document_owner(arg) != owner_id:
+            return "I couldn't find that document to remove."
+        store.soft_delete_document(arg)
+        await _mark(arg, True)
+        return None
+
+    if cmd == "/cmrestore":
+        if store.document_owner(arg) != owner_id:
+            return "I couldn't find that document to restore."
+        store.restore_document(arg)
+        await _mark(arg, False)
+        return None
+
+    if cmd == "/cmrename":
+        doc_id, _, name = arg.partition("::")
+        doc_id, name = doc_id.strip(), name.strip()
+        if not doc_id or not name:
+            return "Rename needs a document and a new name."
+        if store.document_owner(doc_id) != owner_id:
+            return "I couldn't find that document to rename."
+        store.rename_document(doc_id, name)
+        return None
+
+    if cmd == "/cmthreadrestore":
+        row = store.fetchone("SELECT * FROM threads WHERE id = ?", (arg,))
+        if row is None or row["user_identifier"] != owner_id:
+            return "I couldn't find that chat to restore."
+        for doc_id in store.documents_for_thread(arg):
+            store.restore_document(doc_id)
+            await _mark(doc_id, False)
+        store.restore_thread(arg)
+        return None
+
+    logger.warning(f"Unknown library command | cmd={cmd}")
+    return None
+
+
+async def _index_pdf(
+    pdf_path: str, owner_id: str | None, thread_id: str | None = None
+) -> tuple:
+    """Split and index one PDF.
+
+    Returns ``(chunk_count, text_sample)`` where the sample is the leading
+    text of the first parsed nodes (used by the relevance check).
+    """
+
+    def _do_index():
+        nodes = engine.load_and_split_pdf(pdf_path, None, owner_id, thread_id)
+        engine.build_or_load_vectorstore(nodes)
+        sample = "\n".join(
+            (getattr(n, "get_content", None)() if callable(getattr(n, "get_content", None)) else (n.text or ""))[:420]
+            for n in nodes[:5]
+        )[: engine.config.relevance_sample_chars]
+        return len(nodes), sample
+
+    return await asyncio.to_thread(_do_index)
+
+
+async def _attach_thread_index(thread_id: str, resume_note: str = "") -> bool:
+    """Attach this thread's vector index when it has stored uploads.
+
+    Returns True when an index was attached or the failure was already
+    surfaced (caller should skip the empty-state welcome).
+    """
+    if not engine.has_index_for_thread(thread_id):
+        return False
+    try:
+        await asyncio.to_thread(engine.load_existing_index)
+    except Exception as e:
+        logger.warning(f"Could not attach to existing index: {e}")
+        await _welcome(
+            "I couldn't load your saved documents right now. Please try again "
+            "or attach a PDF."
+        )
+        return True
+
+    await _welcome(
+        "Documents ready. Ask me anything about them, or attach a new one anytime."
+        f"{resume_note}"
     )
-    await asyncio.to_thread(engine.build_or_load_vectorstore, nodes)
-    return len(nodes)
+    return True
+
+
+async def _register_session_files(thread_id: str) -> None:
+    """Re-register a resumed thread's PDFs into the current websocket session.
+
+    Chainlit serves elements via ``/project/file/{key}`` from the *active*
+    session's files registry. On resume that registry is empty and the stored
+    paths point at the previous session's cache, so files 404. Registering
+    them again (keyed by the element id / chainlit key) restores the PDFs.
+    """
+    if not thread_id:
+        return
+    try:
+        session = getattr(cl.context, "session", None)
+    except Exception:
+        session = None
+    if session is None or not getattr(session, "files", None):
+        return
+    try:
+        elements = await _data_layer_instance.get_thread_elements(thread_id)
+    except Exception:
+        return
+    for el in elements:
+        key = el.get("chainlit_key") or el.get("id")
+        path = el.get("path")
+        if not key or not path or not os.path.exists(path):
+            continue
+        try:
+            session.files[key] = {
+                "id": key,
+                "path": path,
+                "name": el.get("name") or os.path.basename(path),
+                "type": el.get("mime") or "application/pdf",
+                "size": os.path.getsize(path),
+            }
+        except Exception:
+            pass
 
 
 @cl.on_chat_start
@@ -212,50 +384,26 @@ async def on_chat_start():
         resumed = bool(restored_history)
     cl.user_session.set("history", list(restored_history))
     cl.user_session.set("document_name", None)
+    # Thread row is created lazily on the first user message or attachment
+    # (via _bind_thread_owner) so empty "New consultation" ghosts never appear.
+    # Store thread_id for thread-scoped KB isolation.
+    thread_id = _thread_id()
+    cl.user_session.set("thread_id", thread_id)
+    # One-time: migrate legacy UUID-hex thread identifiers to email-based.
+    try:
+        store_layer.get_store().migrate_thread_identifiers()
+    except Exception:
+        pass
     resume_note = (
-        f" Previous conversation ({len(restored_history)} messages) was restored."
+        f" Previous consultation ({len(restored_history)} messages) was restored."
         if resumed
         else ""
     )
 
-    # 1) Already indexed in Qdrant? (e.g. pre-indexed via index_pdfs.py)
-    if engine.has_index():
-        try:
-            await asyncio.to_thread(engine.load_existing_index)
-        except Exception as e:
-            logger.warning(f"Could not attach to existing index: {e}")
-            await _welcome(
-                "A knowledge base exists in the vector database, but it could not "
-                "be attached right now (check Qdrant connectivity in the server logs). "
-                "You can still attach a PDF (paperclip or drag-and-drop) to add more documents.",
-            )
-            return
-        else:
-            stats = engine.index_stats() or {}
-            chunks = stats.get("chunks", "?")
-            summary_bits = [f"**{chunks} chunks**"]
-            sections = stats.get("sections")
-            if sections:
-                body = sum(
-                    count
-                    for name, count in sections.items()
-                    if name not in ("tail_reference",) and isinstance(count, int)
-                )
-                tail = sections.get("tail_reference", 0)
-                if tail:
-                    summary_bits.append(f"{body} content / {tail} reference chunks")
-            documents = stats.get("documents") or {}
-            doc_names = sorted({entry["name"] for entry in documents.values()})
-            if doc_names:
-                shown = ", ".join(f"`{name}`" for name in doc_names[:5])
-                extra = len(doc_names) - 5
-                summary_bits.append(shown + (f" +{extra} more" if extra > 0 else ""))
-            await _welcome(
-                f"A knowledge base is already loaded from the vector database "
-                f"({' · '.join(summary_bits)}). Ask a question below; attach more "
-                f"PDFs anytime to add documents.{resume_note}"
-            )
-            return
+    # 1) Already indexed in Qdrant for THIS thread? (e.g. pre-indexed via index_pdfs.py)
+    #    New chats start empty; only threads with their own uploads show a KB.
+    if await _attach_thread_index(thread_id or "", resume_note):
+        return
 
     # 2) Preload the mounted documents directory (PRELOAD_KB=true).
     #    Preloaded files form the shared corpus (owner=shared), mirroring
@@ -264,32 +412,31 @@ async def on_chat_start():
         pdfs = _local_pdfs()
         if pdfs:
             all_nodes = []
-            indexed = 0
             for pdf in pdfs:
                 try:
                     nodes = await asyncio.to_thread(
                         engine.load_and_split_pdf, pdf, None, SHARED_OWNER_ID
                     )
                     all_nodes.extend(nodes)
-                    indexed += 1
                 except Exception as e:
                     logger.warning(f"Preload failed for {os.path.basename(pdf)}: {e}")
             if not all_nodes:
                 await _welcome(
-                    "No documents could be parsed from the `documents/` folder. "
-                    "Attach a PDF instead."
+                    "I couldn't read those documents. Please attach a PDF instead."
                 )
                 return
             try:
                 await asyncio.to_thread(engine.build_or_load_vectorstore, all_nodes)
             except Exception:
                 logger.exception("Preload indexing failed")
-                await _welcome("Documents were parsed but indexing failed. See server logs.")
+                await _welcome(
+                    "Your documents were read but couldn't be saved. Please try again."
+                )
                 return
             cl.user_session.set("document_name", "preloaded knowledge base")
             await _welcome(
-                f"Preloaded **{indexed} document(s)** ({len(all_nodes)} chunks) from "
-                f"the `{DOCS_DIR}` folder. Ask a question below; attach more PDFs anytime."
+                "Your documents are ready. Ask anything about them below, or "
+                "attach more documents at any time."
             )
             return
 
@@ -297,9 +444,7 @@ async def on_chat_start():
     # uploads arrive as ordinary messages, so the composer never locks and
     # users can type context before/while attaching.
     await _welcome(
-        "Nothing is loaded yet. **Attach a PDF** with the paperclip (or drag it "
-        "into the chat) to build your knowledge base — or add PDFs to the "
-        "`documents/` folder and restart with PRELOAD_KB=true."
+        "Attach a PDF (paperclip or drag & drop) and I'll learn it before answering."
     )
 
 
@@ -315,17 +460,19 @@ def _is_pdf_attachment(element) -> bool:
 async def _index_attachments(attachments, owner_id: str | None):
     """Index every attached PDF behind a blinking status bubble.
 
-    Each file gets ONE transient message: an animated "Processing your
+    Each file gets ONE transient message: an animated "Learning from the
     document…" spinner while work runs. Success removes it entirely (the
     caller posts the CTA); failures keep a ✗ bubble with recovery hints.
     Returns structured results ``[{name, chunks, error}]``.
     """
+    thread_id = cl.user_session.get("thread_id")
     results = []
     for pdf in attachments:
         note = cl.Message(content="", metadata={"transient": True})
         await note.send()
-        spin = _spinner_task(note, "Processing your document…")
+        spin = _spinner_task(note, f"Learning from {pdf.name}…")
         chunks, error = 0, None
+        relevance = RELEVANCE_UNKNOWN
 
         # Retain a content-addressed copy so citations can open the original
         # file later; indexing falls back to the session copy when retention
@@ -336,8 +483,13 @@ async def _index_attachments(attachments, owner_id: str | None):
                 store_layer.persist_upload, pdf.path, pdf.name, owner_id
             )
             index_path = stored_path or pdf.path
-            chunks = await _index_pdf(index_path, owner_id)
+            chunks, sample = await _index_pdf(index_path, owner_id, thread_id)
             doc_id = engine.ingestor.stable_doc_id(index_path)
+            if sample:
+                try:
+                    relevance = await relevance_classifier.classify(sample)
+                except Exception:
+                    relevance = RELEVANCE_UNKNOWN
             store_layer.get_store().record_document(
                 doc_id,
                 owner_id=owner_id or SHARED_OWNER_ID,
@@ -346,23 +498,26 @@ async def _index_attachments(attachments, owner_id: str | None):
                 sha256=sha256,
                 doc_type=engine.config.default_doc_type,
                 chunks=chunks,
+                relevance=relevance,
+                thread_id=thread_id,
             )
             cl.user_session.set("document_name", pdf.name)
             await _stop_spinner(spin)
-            await _bind_thread_owner()
+            await _bind_thread_owner(f"Re: {pdf.name}")
             await note.remove()  # success leaves no trace; the CTA speaks
         except Exception as e:
             logger.exception(f"Error indexing attachment {pdf.name}")
             await _stop_spinner(spin)
             error = str(e)
+            relevance = RELEVANCE_UNKNOWN
             note.content = (
-                f"✗ Could not index **{pdf.name}**: {e}\n\n"
-                "_If this keeps happening, restart the backing services "
-                "(`make infra`) and re-attach the file — indexing rebuilds "
-                "automatically after data loss._"
+                f"✗ Could not open **{pdf.name}** for learning: {e}\n\n"
+                "_You can try attaching the document again._"
             )
             await note.update()
-        results.append({"name": pdf.name, "chunks": chunks, "error": error})
+        results.append(
+            {"name": pdf.name, "chunks": chunks, "error": error, "relevance": relevance}
+        )
     return results
 
 
@@ -379,7 +534,7 @@ def _spinner_task(msg, label: str):
                 await msg.update()
             except Exception:
                 return  # socket gone; final update below is best-effort too
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.12)
             i += 1
 
     return asyncio.create_task(_spin())
@@ -435,7 +590,7 @@ async def _stream_events(events, response_msg):
     finally:
         await _stop_spinner(spinner)
 
-    final_answer = "".join(chunks) or "I didn't produce a response. Please try again."
+    final_answer = "".join(chunks) or "The system did not produce a response. Please try again."
     response_msg.content = final_answer
     await response_msg.update()
     return final_answer, had_error
@@ -453,7 +608,7 @@ async def on_chat_resume(thread: ThreadDict):
     thread_owner = thread.get("userIdentifier")
     if owner is None or (thread_owner and thread_owner != owner):
         await cl.Message(
-            content="You don't have access to this conversation."
+            content="Access denied to this consultation."
         ).send()
         return
 
@@ -474,9 +629,19 @@ async def on_chat_resume(thread: ThreadDict):
             )
 
     cl.user_session.set("history", restored[-12:])
+    # Restore thread_id for thread-scoped KB isolation.
+    restored_thread_id = thread.get("id")
+    cl.user_session.set("thread_id", restored_thread_id)
     metadata = thread.get("metadata") or {}
     if metadata.get("document_name"):
         cl.user_session.set("document_name", metadata["document_name"])
+    # Re-attach this thread's vector index so queries work again after
+    # switching chats (mimics on_chat_start's index path).
+    await _attach_thread_index(restored_thread_id or "")
+    # Re-register persisted PDF files into the current websocket session so
+    # the frontend can fetch them instead of 404ing on the old session's cache.
+    await _register_session_files(restored_thread_id or "")
+    await _push_library()
     logger.info(
         f"Chat resumed | thread={thread.get('id')} "
         f"restored_messages={len(restored)}"
@@ -501,15 +666,20 @@ async def on_message(message: cl.Message):
         ).send()
         return
 
-    # Correlation: one request id per turn, carried by every structured log
-    # line via contextvars (task-scoped, so no cross-turn leakage).
-    request_id = uuid.uuid4().hex[:12]
-    bind_log_context(
-        request_id=request_id,
-        session_id=session_id or "unknown",
-        owner_id=owner_id,
-    )
     logger.info(f"Query received | query={query[:60]}")
+
+    # Hidden library commands (anonymous transport): short-circuit before
+    # routing/retrieval. The raw user bubble is hidden by custom.js and the
+    # sidebar refresh is pushed below.
+    if query.strip().startswith("/cm"):
+        reply = await handle_document_command(query, owner_id)
+        if reply is not None:
+            await _push_library()
+            if reply:
+                await cl.Message(
+                    content=reply, metadata={"transient": True}
+                ).send()
+            return
 
     # Name + own the thread from its first real question (deterministic,
     # free) so the history sidebar is meaningful immediately.
@@ -526,19 +696,19 @@ async def on_message(message: cl.Message):
     ]
     if pdfs:
         results = await _index_attachments(pdfs, owner_id)
+        await _push_library()
         if not query.strip():
             # Attach-only turn: a single friendly invitation, only when
             # every file indexed cleanly (failures keep their ✗ guidance).
             if results and all(r["error"] is None for r in results):
                 await cl.Message(
-                    content="Feel free to ask anything about your document.",
+                    content="Attached. Ask me anything about it.",
                     metadata={"transient": True},
                 ).send()
             return
     elif ignored:
-        names = ", ".join(f"`{getattr(el, 'name', 'file')}`" for el in ignored[:3])
         await cl.Message(
-            content=f"Only PDF attachments are indexed — skipped {names}."
+            content="Only PDF documents are supported — some files were skipped."
         ).send()
 
     # Layer 2: emergency gate short-circuits retrieval and generation.
@@ -579,15 +749,17 @@ async def on_message(message: cl.Message):
     if not has_index:
         await cl.Message(
             content=(
-                "No document is indexed yet. **Attach a PDF** with the "
-                "paperclip (or drag it into the chat) to add one."
+                "Please attach a PDF first — use the paperclip or drag one "
+                "into the chat."
             )
         ).send()
         return
 
     # Retrieval happens silently; no retrieval UI step is shown. Explicit ACL
     # shares (documents granted to this requester) are merged in by the engine.
+    # thread_id scopes retrieval to this chat session's uploads only.
     nodes = []
+    thread_id = cl.user_session.get("thread_id")
     try:
         extra_doc_ids = (
             store_layer.get_store().granted_doc_ids(owner_id) or None
@@ -595,19 +767,18 @@ async def on_message(message: cl.Message):
             else None
         )
         nodes = await asyncio.to_thread(
-            engine.retrieve, query, session_id, task, owner_id, extra_doc_ids
+            engine.retrieve, query, session_id, task, owner_id, extra_doc_ids, thread_id
         )
-    except Exception as e:
+    except Exception:
         logger.exception("Retrieval failed")
         await cl.Message(
-            content=f"I couldn't search your documents right now ({e}). Please try again."
+            content="I couldn't search your documents right now. Please try again."
         ).send()
         return
 
     if not nodes:
         await cl.Message(
-            content="I couldn't find relevant passages to answer that. "
-                    "You can rephrase, or upload a document first if you haven't."
+            content=_NO_ANSWER_MESSAGE
         ).send()
         return
 
@@ -623,9 +794,7 @@ async def on_message(message: cl.Message):
             f"{config.abstention_score} | query={query[:60]}"
         )
         await cl.Message(
-            content="I couldn't find sufficiently relevant passages for that "
-                    "question in the indexed documents. Try rephrasing, or "
-                    "upload a document that covers this topic."
+            content=_NO_ANSWER_MESSAGE
         ).send()
         return
 
@@ -666,6 +835,9 @@ async def on_message(message: cl.Message):
             sources, key=lambda s: (s["document"], s["page"]) not in cited
         )
     sources = sources[:8]
+    # R2: one clickable PDF chip per cited document rides the answer message
+    # itself (chainlit serves it via /project/file/... from the session cache).
+    await _attach_citation_files(response_msg, sources, nodes)
     report = validate_citations(final_answer, retrieved_pages(nodes))
     if report.invalid:
         citations_invalid_total.inc(len(report.invalid))
@@ -702,7 +874,7 @@ async def on_message(message: cl.Message):
             "action_flags": len(action_hits),
         }
     })
-    mid = store_layer.get_store().append_message(
+    store_layer.get_store().append_message(
         session_id,
         "assistant",
         final_answer,
@@ -714,47 +886,51 @@ async def on_message(message: cl.Message):
     # footer is display-only: memory, citations, and the DB store the
     # clean answer.
     if sources:
-        response_msg.content = f"{final_answer}\n\n· {len(sources)} sources"
+        label = "cited sources" if cited else "sources"
+        response_msg.content = f"{final_answer}\n\n· {len(sources)} {label}"
         try:
             await response_msg.update()
         except Exception as e:
             logger.debug(f"Source note update failed ({e})")
 
-    # Feedback capture: thumbs on grounded answers only (never errors).
-    if mid is not None and not had_error:
-        response_msg.actions = [
-            cl.Action(name="fb_up", payload={"mid": mid}, label="👍 Helpful"),
-            cl.Action(name="fb_down", payload={"mid": mid}, label="👎 Not helpful"),
-        ]
-        try:
-            await response_msg.update()
-        except Exception as e:
-            logger.debug(f"Feedback actions not attached ({e})")
-
     queries_total.inc()
     query_duration_seconds.observe(time.monotonic() - start_time)
 
 
-@cl.action_callback("fb_up")
-@cl.action_callback("fb_down")
-async def on_feedback(action: cl.Action):
-    """Persist thumbs feedback for the assistant message in the payload."""
-    payload = action.payload or {}
-    mid = payload.get("mid")
-    value = 1 if action.name == "fb_up" else -1
-    session_id = _current_session_id()
-    ok = False
-    if isinstance(mid, int) and session_id:
-        ok = store_layer.get_store().set_feedback(session_id, mid, value)
-    logger.info(
-        f"Feedback received | value={value} message_id={mid} stored={ok}"
-    )
-    ack = (
-        "Thanks — feedback saved."
-        if ok
-        else "Thanks! (Feedback could not be persisted.)"
-    )
-    await cl.Message(content=ack).send()
+async def _attach_citation_files(message, sources, nodes) -> int:
+    """Attach one clickable PDF chip per cited document (R2).
+
+    Each cited source becomes a ``cl.File`` element on the answer message,
+    served by chainlit from the session cache (``/project/file/{key}``) using
+    the persisted upload copy, so the original PDF is one click away. Preloaded
+    / shared-corpus nodes without a store record fall back to their own
+    ``source`` path. Returns how many chips were attached.
+    """
+    store = store_layer.get_store()
+    doc_ids = {
+        (n.metadata.get("document_name") or "Unknown"): n.metadata.get("doc_id")
+        for n in nodes
+    }
+    source_paths = {
+        (n.metadata.get("document_name") or "Unknown"): n.metadata.get("source")
+        for n in nodes
+    }
+    attached = 0
+    for entry in sources:
+        doc_name = entry["document"]
+        doc_id = doc_ids.get(doc_name) or ""
+        rec = store.get_document(doc_id) if doc_id else None
+        path = (rec or {}).get("stored_path") or source_paths.get(doc_name)
+        if not path or not os.path.isfile(path):
+            continue
+        filename = (rec or {}).get("filename") or os.path.basename(path)
+        try:
+            element = cl.File(name=filename, path=path, mime="application/pdf")
+            await element.send(for_id=message.id, persist=True)
+            attached += 1
+        except Exception as e:
+            logger.debug(f"Citation file skipped for {doc_name} ({e})")
+    return attached
 
 
 async def _close_simple_turn(query: str, answer: str, history, session_id):

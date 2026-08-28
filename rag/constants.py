@@ -29,6 +29,17 @@ CHUNK_TYPE_TABLE = "table"
 OWNER_ID_KEY = "owner_id"
 SHARED_OWNER_ID = "shared"
 
+# Per-thread document isolation: every point carries a thread_id so each chat
+# only retrieves documents uploaded in that specific chat session. Points with
+# thread_id=None are visible to all threads (backward compat / shared corpus).
+THREAD_ID_KEY = "thread_id"
+HAS_THREAD_ID_KEY = "has_thread_id"
+
+# Soft-delete flag stamped on a document's points. Points tagged deleted=True
+# are excluded from every retrieval path but keep their vectors so a restore
+# brings the document back without re-embedding.
+DELETED_KEY = "deleted"
+
 # Query tasks resolved by the router (Layer 1)
 TASK_QA = "qa"
 TASK_SUMMARIZE = "summarize"
