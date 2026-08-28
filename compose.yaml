@@ -23,8 +23,13 @@ services:
 
   # ==========================================================================
   # CHAINLIT RAG APPLICATION (Enterprise Features)
+  #
+  # Profile-gated: `docker compose up -d` starts only Qdrant (fast local dev,
+  # the app runs on the host via `make dev`). Use `--profile app` to run the
+  # full containerized stack: `make infra-full`.
   # ==========================================================================
   chatmed_app:
+    profiles: ["app"]
     build: .
     container_name: chatmed_app
     ports:

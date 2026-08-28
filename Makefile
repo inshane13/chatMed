@@ -2,18 +2,22 @@
 # chatMed local development / ops helpers
 # ==========================================================================
 
-.PHONY: infra infra-down qdrant-ready ollama-up models dev test index lock check lint clean eval eval-live eval-live-full smoke
+.PHONY: infra infra-full infra-down qdrant-ready ollama-up models dev test index lock check lint clean eval eval-live eval-live-full smoke
 
 OLLAMA_URL := http://localhost:11434/api/tags
 QDRANT_URL := http://localhost:6333
 
 ## Start backing infra (Qdrant) for local dev
 infra:
-	docker compose -f compose.dev.yaml up -d
+	docker compose -f compose.yaml up -d
+
+## Run the full containerized stack (Qdrant + the app behind the 'app' profile)
+infra-full:
+	docker compose -f compose.yaml --profile app up -d --build
 
 ## Stop backing infra
 infra-down:
-	docker compose -f compose.dev.yaml down
+	docker compose -f compose.yaml down
 
 ## Wait until Qdrant answers /readyz (bounded ~15s) - closes the boot race
 ## where the app starts before Qdrant accepts connections
