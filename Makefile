@@ -67,7 +67,7 @@ eval-live-full:
 
 ## Browser smoke harness (needs: uv sync --group smoke && uv run playwright install chromium)
 smoke:
-	uv run --group smoke python scripts/browser_smoke.py
+	uv run --group smoke python browser_smoke.py
 
 ## Index PDFs under documents/ into Qdrant
 index:
@@ -96,4 +96,4 @@ lint:
 
 ## Remove caches and build artifacts
 clean:
-	rm -rf __pycache__ .pytest_cache tests/__pycache__ *.egg-info evals/__pycache__ scripts/__pycache__
+	rm -rf __pycache__ .pytest_cache tests/__pycache__ *.egg-info evals/__pycache__

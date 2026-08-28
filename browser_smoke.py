@@ -6,7 +6,7 @@ UI regressions surface without eyeballing screenshots.
 
 Usage:
     uv sync --group smoke && uv run playwright install chromium
-    uv run --group smoke python scripts/browser_smoke.py [--url http://localhost:8000]
+    uv run --group smoke python browser_smoke.py [--url http://localhost:8000]
 
 Exit codes: 0 clean (or clean vs baseline) · 2 console errors present ·
 1 hard failure (page unreachable / blank / regression flagged).

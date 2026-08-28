@@ -3,7 +3,7 @@
 .env.*
 
 # Personal interview-prep / resume notes (never committed)
-.resume/
+resume.md
 
 # Python
 __pycache__/
@@ -39,7 +39,7 @@ index_manifest.json
 
 # Browser smoke harness outputs
 screenshots/
-scripts/smoke_baseline.json
+smoke_baseline.json
 
 # Persisted app data (SQLite store + retained uploads)
 data/
